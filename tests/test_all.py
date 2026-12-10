@@ -1,4 +1,4 @@
-"""자동 테스트(총 11개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
+"""자동 테스트(총 12개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
 [연결] miniwatch 의 alerts/collectors/storage/webapp 전부. 포트는 OS 배정으로 충돌을 피하고,
 임시 DB 는 테스트 후 삭제되어 실제 miniwatch.db 에 영향이 없다.
 자동 테스트. 실행: python -m unittest discover -s tests -v
@@ -7,35 +7,51 @@
 - 수집기: 실제 로컬 TCP·HTTP 서버를 띄워 UP/DOWN 을 진짜로 확인 (모킹 최소화)
 - 통합: 서비스 중단 → FIRING → 재기동 → RESOLVED 전체 흐름
 - 웹 API: 저장된 데이터가 JSON 으로 나오는지
-"""
-import http.server
-import json
-import os
-import socket
-import tempfile
-import threading
-import unittest
-import urllib.error
-import urllib.request
 
-from miniwatch.alerts import AlertEngine, Rule
-from miniwatch.collectors import Sample, check_http, check_tcp, collect_server, list_assets
-from miniwatch.storage import Storage
-from miniwatch.webapp import create_server
+[unittest 읽는 법]
+- unittest = 파이썬 내장 테스트 도구. unittest.TestCase 를 상속한 클래스 안에서 이름이 test 로 시작하는
+  메서드가 각각 "테스트 1개"로 자동 실행된다(한글 이름도 가능해서 무엇을 검증하는지 읽기 쉽다).
+- assertEqual(실제, 기대) 는 두 값이 같아야 통과, assertRaises 는 "예외가 나야" 통과한다.
+- 모킹(mocking) = 진짜 대상 대신 가짜 대상을 끼워 넣는 기법. 여기서는 가능한 한 진짜 소켓/서버를 쓴다
+  (가짜는 실제와 다르게 동작해 버그를 놓칠 수 있기 때문).
+"""
+import http.server  # 수집기 HTTP 테스트에서 "응답 코드를 마음대로 정하는" 가짜 웹 서버를 만들 때 사용
+import json  # API 응답(JSON 텍스트)을 파이썬 객체로 읽을 때 사용
+import os  # 임시 폴더 안의 DB 파일 경로를 만들 때(os.path.join) 사용
+import socket  # TCP 포트를 직접 열고 닫아 UP/DOWN 상태를 재현하려고 사용
+import tempfile  # 테스트가 끝나면 자동 삭제되는 임시 폴더 생성(실제 DB 보호)
+import threading  # 서버를 백그라운드 스레드로 돌리면서 테스트 코드가 계속 진행되도록 사용
+import unittest  # 파이썬 내장 테스트 프레임워크
+import urllib.error  # 서버가 4xx/5xx 로 답할 때 발생하는 HTTPError 를 잡아 상태코드를 확인하려고 사용
+import urllib.request  # 테스트용 HTTP 클라이언트(우리 API 에 요청을 보냄)
+
+from miniwatch.alerts import AlertEngine, Rule  # 테스트 대상: 알림 엔진과 규칙
+from miniwatch.collectors import Sample, check_http, check_tcp, collect_server, list_assets  # 테스트 대상: 수집기들
+from miniwatch.storage import Storage  # 테스트 대상: DB 저장소
+from miniwatch.webapp import create_server  # 테스트 대상: 웹 서버
 
 
 def free_port() -> int:
-    """OS 가 비어 있는 포트를 골라 주게 하여 테스트 간 포트 충돌을 피한다."""
+    """OS 가 비어 있는 포트를 골라 주게 하여 테스트 간 포트 충돌을 피한다.
+
+    포트 번호 0 으로 bind 하면 "아무거나 비어 있는 포트를 줘" 라는 뜻이다. 배정된 번호는 getsockname()[1] 로 얻는다.
+    주의: 소켓을 닫은 뒤 그 번호를 쓰므로 "닫힌 포트"를 만들어야 하는 테스트(서비스 중단 재현)에 쓰기 좋다.
+    """
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
 class AlertEngineTest(unittest.TestCase):
+    """알림 엔진(alerts.py)의 상태 기계(OK → FIRING → RESOLVED)가 규칙대로 동작하는지 검증한다."""
+
     def setUp(self):
+        # setUp = 각 테스트 메서드가 실행되기 "직전마다" 호출된다. 테스트끼리 상태가 섞이지 않도록 엔진을 새로 만든다.
+        # 규칙: CPU 가 80 초과인 상태가 3번 연속이면 발생.
         self.engine = AlertEngine([Rule("high-cpu", "cpu_percent", ">", 80, for_count=3)])
 
     def feed(self, v):
+        """CPU 값 v 를 가진 측정값 1건을 엔진에 넣고 결과 이벤트를 돌려주는 도우미(수집 주기 1회를 흉내)."""
         return self.engine.evaluate([Sample("local", "cpu_percent", v)])
 
     def test_연속_3회_미만이면_발생하지_않는다(self):
@@ -49,6 +65,7 @@ class AlertEngineTest(unittest.TestCase):
         self.feed(90)
         self.feed(90)
         ev = self.feed(90)
+        # [e.state for e in ev] = 이벤트 목록에서 state 값만 뽑아 리스트로 만드는 컴프리헨션
         self.assertEqual([e.state for e in ev], ["FIRING"])
         self.assertEqual(self.feed(95), [])      # 계속 위반해도 중복 알림 없음
         ev = self.feed(10)
@@ -56,13 +73,14 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual(self.feed(10), [])
 
     def test_대상_접두사_필터(self):
+        # target_prefix="tcp:" 이면 이름이 "tcp:" 로 시작하는 대상에만 적용되어, "http:x" 의 up=0 은 무시되어야 한다.
         eng = AlertEngine([Rule("tcp-down", "up", "==", 0, for_count=1, target_prefix="tcp:")])
         ev = eng.evaluate([Sample("http:x", "up", 0), Sample("tcp:a:1", "up", 0)])
         self.assertEqual([e.target for e in ev], ["tcp:a:1"])
 
     def test_지표가_사라지면_유령_알림을_해제한다(self):
         """대상이 다운돼 latency 지표가 없어져도 slow 알림이 FIRING 으로 남으면 안 된다."""
-        eng = AlertEngine([Rule("slow", "latency_ms", ">", 500, for_count=1)])
+        eng = AlertEngine([Rule("slow", "latency_ms", ">", 500, for_count=1)])  # 500ms 초과가 1번만 나와도 발생
         t = "tcp:a:1"
         self.assertEqual([e.state for e in eng.evaluate([Sample(t, "up", 1), Sample(t, "latency_ms", 900)])], ["FIRING"])
         ev = eng.evaluate([Sample(t, "up", 0)])          # 다운: latency 없음
@@ -70,28 +88,34 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual(eng.evaluate([Sample(t, "up", 0)]), [])   # 중복 해제 없음
 
     def test_허용되지_않은_연산자는_거부(self):
+        # with self.assertRaises(예외): 블록 안에서 그 예외가 발생해야 통과. 보안상 "__import__" 같은 문자열 연산자를 막는지 확인.
         with self.assertRaises(ValueError):
             AlertEngine([Rule("x", "up", "__import__", 0)])
 
 
 class CollectorTest(unittest.TestCase):
+    """수집기(collectors.py)가 실제 소켓/서버를 대상으로 올바른 측정값을 내는지 검증한다."""
+
     def test_서버_지표는_0에서_100_사이(self):
         for s in collect_server():
+            # 비교 연산을 연달아 쓰는 "0 <= x <= 100" 은 파이썬의 범위 검사 문법. 두 번째 인자 s 는 실패 시 출력할 메시지.
             self.assertTrue(0 <= s.value <= 100, s)
 
     def test_tcp_열림과_닫힘(self):
         srv = socket.socket()
-        srv.bind(("127.0.0.1", 0))
-        srv.listen()
+        srv.bind(("127.0.0.1", 0))  # 포트 0 = OS 가 빈 포트 배정
+        srv.listen()  # 접속을 받는 상태 = 포트가 "열림"
         port = srv.getsockname()[1]
+        # {s.name: s.value for s in ...} = 딕셔너리 컴프리헨션. 측정값 목록을 {"up": 1.0, "latency_ms": ...} 로 바꿔 찾기 쉽게 한다.
         up = {s.name: s.value for s in check_tcp("127.0.0.1", port)}
         self.assertEqual(up["up"], 1.0)
         self.assertIn("latency_ms", up)
-        srv.close()
+        srv.close()  # 포트 닫기 → 이제 연결이 거부되어야 한다
         down = {s.name: s.value for s in check_tcp("127.0.0.1", port, timeout=1)}
         self.assertEqual(down["up"], 0.0)
 
     def test_http_상태코드(self):
+        # 테스트 안에서 바로 정의한 가짜 서버: 경로가 /ok 면 200, 그 외(/boom 등)는 500(서버 오류)으로 응답한다.
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(200 if self.path == "/ok" else 500)
@@ -101,40 +125,50 @@ class CollectorTest(unittest.TestCase):
                 pass
 
         srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        # 서버는 별도 스레드에서 돌려야 한다(serve_forever 는 끝나지 않으므로 메인 스레드는 요청을 보내야 함).
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_port}"
         try:
             ok = {s.name: s.value for s in check_http(base + "/ok")}
             bad = {s.name: s.value for s in check_http(base + "/boom")}
         finally:
+            # try/finally: 테스트가 실패해도 서버를 반드시 정리해 다른 테스트에 영향이 없게 한다.
             srv.shutdown()
             srv.server_close()
         self.assertEqual(ok["up"], 1.0)
+        # 500 은 "응답은 받았지만 기대(200)와 달라" up=0 이고, 상태코드 500 은 기록되어야 한다.
         self.assertEqual((bad["up"], bad["http_status"]), (0.0, 500.0))
 
     def test_http_이외_스킴은_거부(self):
+        # file:// 스킴은 서버 내부 파일을 읽는 데 악용될 수 있어, 호출하지 않고 up=0 으로 처리되어야 한다(보안).
         self.assertEqual({s.name: s.value for s in check_http("file:///etc/passwd")}["up"], 0.0)
 
 
 class AssetTest(unittest.TestCase):
+    """설정에서 감시 대상(자산) 목록이 올바른 이름 규칙으로 만들어지는지 검증한다."""
+
     def test_설정에서_자산_목록_생성(self):
         cfg = {"checks": [{"type": "tcp", "host": "h", "port": 1}, {"type": "dns", "host": "d"}]}
+        # server 항목이 없으면 기본값(True)이라 "local" 이 맨 앞에 들어간다. a[0] 은 각 자산의 target(첫 번째 칸).
         self.assertEqual([a[0] for a in list_assets(cfg)], ["local", "tcp:h:1", "dns:d"])
 
 
 class IntegrationTest(unittest.TestCase):
+    """수집기 + 알림 엔진을 함께 돌려 "장애 발생 → 복구" 전체 흐름이 이어지는지 검증한다(통합 테스트)."""
+
     def test_서비스_중단과_복구_흐름(self):
         """포트 닫힘 2회 연속 → FIRING → 다시 열림 → RESOLVED"""
         engine = AlertEngine([Rule("service-down", "up", "==", 0, for_count=2, severity="critical")])
-        port = free_port()
+        port = free_port()  # 아무도 듣지 않는 포트 = 서비스가 죽은 상태
 
         def tick():
+            """수집 주기 1회: TCP 점검 → 알림 평가. timeout=1 은 닫힌 포트에서 테스트가 오래 걸리지 않게 하려는 값."""
             return engine.evaluate(check_tcp("127.0.0.1", port, timeout=1))
 
         self.assertEqual(tick(), [])                         # 1회 → 보류
         ev = tick()                                           # 2회 연속 → FIRING
         self.assertEqual([e.state for e in ev], ["FIRING"])
-        srv = socket.socket()
+        srv = socket.socket()  # 같은 포트를 다시 열어 "서비스 재기동"을 재현
         srv.bind(("127.0.0.1", port))
         srv.listen()
         try:
@@ -145,16 +179,20 @@ class IntegrationTest(unittest.TestCase):
 
 
 class WebApiTest(unittest.TestCase):
+    """저장소 + 웹 서버를 실제로 띄워 JSON API 와 오류 처리(400/404)를 검증한다."""
+
     def test_api_응답(self):
+        # TemporaryDirectory: with 블록이 끝나면 폴더와 그 안의 DB 파일을 자동 삭제한다(실제 miniwatch.db 보호).
         with tempfile.TemporaryDirectory() as d:
             st = Storage(os.path.join(d, "t.db"))
             st.save_samples([Sample("local", "cpu_percent", 12.5)])
             st.save_alert("r", "local", "FIRING", "warning", "msg")
-            server = create_server(st, "127.0.0.1", 0)
+            server = create_server(st, "127.0.0.1", 0)  # 포트 0 = OS 가 빈 포트 배정(충돌 방지)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{server.server_address[1]}"
             try:
                 def get(p):
+                    """경로 p 로 GET 요청을 보내고 응답 JSON 을 파이썬 객체로 돌려주는 도우미."""
                     return json.load(urllib.request.urlopen(base + p))
 
                 self.assertEqual(get("/api/latest")[0]["value"], 12.5)
@@ -165,9 +203,11 @@ class WebApiTest(unittest.TestCase):
                 st.save_inspections("r1", [("Python 버전", "PASS", "3.14")])
                 self.assertEqual([a["description"] for a in get("/api/assets")], ["y"])
                 self.assertEqual(get("/api/inspections")[0]["level"], "PASS")
+                # 400 = 잘못된 요청. 필수 쿼리(target, name)가 빠졌으니 서버가 거부해야 한다.
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/api/series")   # 필수 파라미터 누락
                 self.assertEqual(cm.exception.code, 400)
+                # 경로 조작(path traversal, ../ 로 상위 폴더 파일을 읽으려는 공격)은 404 로 막혀야 한다.
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/../../etc/passwd")
                 self.assertEqual(cm.exception.code, 404)
@@ -177,5 +217,6 @@ class WebApiTest(unittest.TestCase):
                 server.server_close()
 
 
+# 이 파일을 직접 실행(python tests/test_all.py)했을 때 테스트를 시작한다.
 if __name__ == "__main__":
     unittest.main()

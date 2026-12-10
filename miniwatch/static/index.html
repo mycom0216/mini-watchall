@@ -1,23 +1,44 @@
 <!doctype html>
+<!--
+  대시보드 화면 (단일 파일: HTML 구조 + <style> 디자인 + <script> 동작)
+  [하는 일] 5초마다 서버 API(/api/latest, /api/series, /api/alerts, /api/assets, /api/inspections)를 호출해
+            카드·그래프·표를 다시 그린다.
+  [입력] webapp.py 가 주는 JSON   [출력] 브라우저 화면
+  [연결] miniwatch/webapp.py 가 이 파일을 "/" 주소로 그대로 내려준다(파일은 이것 하나뿐).
+  [보안] 서버 응답의 CSP 헤더가 외부 자원을 막으므로 외부 CDN/스크립트를 쓰지 않고 이 파일 안에서 모두 해결한다.
+  [HTML 이란] 태그(<div> 등)로 화면의 "뼈대"를 만드는 언어, CSS 는 "꾸밈", JavaScript 는 "동작"을 맡는다.
+-->
 <html lang="ko">
 <head>
+<!-- UTF-8: 한글이 깨지지 않게 하는 문자 인코딩 선언 -->
 <meta charset="utf-8">
 <title>mini-watchall 대시보드</title>
+<!-- viewport: 모바일 화면에서도 기기 너비에 맞춰 보이도록 하는 설정 -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
+  /* CSS 읽는 법: "선택자 { 속성: 값; }" — 선택자가 가리키는 요소에 속성을 적용한다.
+     색상 #0f172a 는 16진수 RGB(빨강·초록·파랑 값). 어두운 배경 + 밝은 글씨로 모니터링 화면에 흔한 다크 테마. */
   body { font-family: "Malgun Gothic", system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  /* display:flex + space-between = 제목은 왼쪽, 시계는 오른쪽 끝으로 배치 */
   header { padding: 14px 24px; background: #1e293b; display: flex; justify-content: space-between; align-items: center; }
   h1 { font-size: 18px; margin: 0; }
+  /* display:grid + gap = 섹션들을 세로로 쌓고 20px 간격을 둔다 */
   main { padding: 20px 24px; display: grid; gap: 20px; }
   h2 { font-size: 15px; margin: 0 0 10px; color: #94a3b8; }
+  /* repeat(auto-fill, minmax(230px, 1fr)) = 카드 최소 너비 230px, 화면 너비에 맞춰 한 줄에 들어갈 만큼 자동으로 열을 만든다(반응형) */
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  /* 왼쪽 굵은 테두리가 상태 표시등: 기본 회색, 아래 .up(초록)/.down(빨강)이 덮어쓴다 */
   .card { background: #1e293b; border-radius: 8px; padding: 12px; border-left: 5px solid #475569; cursor: pointer; }
   .card.up { border-left-color: #22c55e; } .card.down { border-left-color: #ef4444; }
+  /* word-break: 긴 대상 이름(URL 등)이 카드 밖으로 넘치지 않고 줄바꿈되게 한다 */
   .card .t { font-size: 13px; word-break: break-all; } .card .v { font-size: 12px; color: #94a3b8; margin-top: 6px; }
+  /* ".up .badge" = up 클래스를 가진 요소 "안의" badge. 정상이면 초록, 다운이면 빨강 글자 */
   .badge { font-weight: bold; } .up .badge { color: #22c55e; } .down .badge { color: #ef4444; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; background: #1e293b; border-radius: 8px; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #334155; }
+  /* 알림 상태 글자색: 발생(FIRING)=빨강, 복구(RESOLVED)=초록. 클래스 이름이 서버가 주는 state 값과 같아 자바스크립트에서 바로 붙인다 */
   .FIRING { color: #f87171; } .RESOLVED { color: #4ade80; }
+  /* 캔버스의 화면 크기는 CSS 로 늘리고(width:100%), 실제 그림 해상도는 아래 <canvas width height> 속성이 정한다 */
   canvas { width: 100%; height: 180px; background: #1e293b; border-radius: 8px; }
   #sel { font-size: 12px; color: #94a3b8; }
 </style>
@@ -25,7 +46,9 @@
 <body>
 <header><h1>mini-watchall</h1><span id="clock"></span></header>
 <main>
+  <!-- id 속성 = 자바스크립트가 getElementById 로 이 요소를 찾아 내용을 채우는 "손잡이" -->
   <section><h2>대상 상태 (카드를 클릭하면 그래프 표시)</h2><div class="cards" id="cards"></div></section>
+  <!-- canvas = 선·도형을 코드로 그리는 "도화지" 요소. width/height 는 그림 해상도(픽셀) -->
   <section><h2>추이 그래프 <span id="sel"></span></h2><canvas id="chart" width="900" height="180"></canvas></section>
   <section><h2>감시 대상(자산)</h2>
     <table><thead><tr><th>대상</th><th>종류</th><th>설명</th></tr></thead><tbody id="assets"></tbody></table></section>
@@ -37,41 +60,59 @@
 </main>
 <script>
 // 보안: 서버에서 받은 값은 innerHTML 이 아니라 textContent 로만 넣는다 (XSS 방지).
-let selected = null;   // 그래프로 보고 있는 {target, name}
+// XSS 풀이: 만약 알림 메시지에 "<script>악성코드</script>" 가 들어 있을 때 innerHTML 로 넣으면 브라우저가 코드로 실행해 버린다.
+//           textContent 는 항상 "그냥 글자"로만 취급하므로 안전하다.
+let selected = null;   // 그래프로 보고 있는 {target, name}  (null = 아직 선택된 것 없음)
 
+// 화살표 함수(=>): "function(ts) { return ... }" 의 짧은 표기. 서버의 시각(epoch 초)을 사람이 읽는 시:분:초로 바꾼다.
+// ×1000 이유: 자바스크립트 Date 는 "밀리초" 단위인데 서버는 "초" 단위로 주기 때문.
 const fmt = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR");
+// el(): 요소 만들기 도우미. 태그 이름, 글자(textContent 로 안전하게), CSS 클래스를 받아 새 요소를 돌려준다.
+// (text 가 undefined 가 아닐 때만 글자를 넣고, cls 가 있을 때만 class 를 붙인다)
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 
+// async/await = 오래 걸리는 작업(네트워크 요청)을 "기다렸다가" 결과를 받는 문법. 기다리는 동안 화면이 멈추지 않는다.
+// fetch(url) = 서버에 HTTP GET 요청을 보낸다(응답 r). r.json() 은 응답 본문을 JSON → 자바스크립트 객체로 바꾼다.
 async function getJSON(url) { const r = await fetch(url); return r.json(); }
 
+// refresh: 최신 데이터를 서버에서 받아 카드·표를 처음부터 다시 그리는 함수(5초마다 호출됨).
 async function refresh() {
   const latest = await getJSON("/api/latest");
   document.getElementById("clock").textContent = new Date().toLocaleString("ko-KR");
 
   // 대상(target)별로 지표를 묶는다.
+  // 결과 모양 예: { "local": {cpu_percent: 12, mem_percent: 40}, "tcp:127.0.0.1:8080": {up: 1, latency_ms: 3} }
+  // "||=" = 왼쪽 값이 비어 있으면(처음 보는 대상이면) 빈 객체 {} 를 넣고, 그 객체의 [지표이름] 칸에 값을 저장한다.
   const byTarget = {};
   for (const m of latest) (byTarget[m.target] ||= {})[m.name] = m.value;
 
   const cards = document.getElementById("cards");
-  cards.replaceChildren();
+  cards.replaceChildren();  // 기존 카드를 모두 지운다(그렇지 않으면 5초마다 카드가 계속 쌓인다)
+  // Object.entries(객체) = [[키, 값], ...] 배열. "const [target, metrics]" 는 각 쌍을 두 변수로 바로 풀어 받는 구조분해 문법.
   for (const [target, metrics] of Object.entries(byTarget)) {
     // 'up' 지표가 있으면 그 값으로, 서버 자원 카드(local)는 항상 정상 표시
+    // (=== 0 : up 이 정확히 0 일 때만 다운. up 지표가 아예 없으면 undefined 라서 정상(up)으로 표시된다)
     const isDown = metrics.up === 0;
     const card = el("div", undefined, "card " + (isDown ? "down" : "up"));
     const t = el("div", undefined, "t");
     t.append(el("span", isDown ? "DOWN " : "UP ", "badge"), document.createTextNode(target));
+    // 아래: up 을 제외한 지표를 "이름=값" 문자열로 만들어 공백 두 칸으로 이어 붙인다.
+    //   filter(([k]) => k !== "up") = 조건에 맞는 것만 남김 / map(...) = 각 원소를 변환 / join = 문자열로 합침
+    //   `${k}=${x}` 는 템플릿 문자열(백틱 ` 안에서 ${}로 값을 끼워 넣는 문법)
     const v = el("div", Object.entries(metrics).filter(([k]) => k !== "up")
       .map(([k, x]) => `${k}=${x}`).join("  "), "v");
     card.append(t, v);
     // 클릭하면 대표 지표의 그래프를 본다 (서버: cpu, 그 외: latency, 없으면 up)
+    // ("키 in 객체" = 그 키가 객체에 있는지 검사. 삼항 연산자 "조건 ? A : B" 를 겹쳐 우선순위대로 고른다)
     const name = "cpu_percent" in metrics ? "cpu_percent" : ("latency_ms" in metrics ? "latency_ms" : "up");
-    card.onclick = () => { selected = { target, name }; drawChart(); };
+    card.onclick = () => { selected = { target, name }; drawChart(); };  // 클릭 이벤트 처리기(화살표 함수)
     cards.append(card);
-    if (!selected) selected = { target, name };
+    if (!selected) selected = { target, name };  // 처음 로드될 때는 첫 카드를 자동 선택해 그래프가 비어 보이지 않게 한다
   }
   drawChart();
 
   // 자산·예방점검 표도 같은 방식(textContent)으로 채운다.
+  // fill(표 id, 행 데이터, 열 추출 함수들): 열마다 "행에서 어떤 값을 꺼낼지" 화살표 함수로 전달해 표를 만든다.
   const fill = (id, rows, cols) => {
     const body = document.getElementById(id); body.replaceChildren();
     for (const r of rows) { const tr = el("tr"); for (const c of cols) tr.append(el("td", c(r))); body.append(tr); }
@@ -84,31 +125,42 @@ async function refresh() {
   tb.replaceChildren();
   for (const a of alerts) {
     const tr = el("tr");
+    // 세 번째 인자 a.state 가 CSS 클래스가 되어 FIRING=빨강 / RESOLVED=초록 색이 적용된다.
     tr.append(el("td", fmt(a.ts)), el("td", a.state, a.state), el("td", a.rule), el("td", a.severity), el("td", a.message));
     tb.append(tr);
   }
 }
 
+// drawChart: 선택된 지표의 최근 30분 시계열을 받아 canvas 에 꺾은선 그래프로 그린다.
 async function drawChart() {
   if (!selected) return;
   document.getElementById("sel").textContent = `- ${selected.target} / ${selected.name} (최근 30분)`;
+  // encodeURIComponent: 대상 이름에 들어 있는 ":" "/" "?" 같은 특수문자를 안전한 %XX 형태로 바꿔 URL 을 깨뜨리지 않게 한다.
   const data = await getJSON(`/api/series?target=${encodeURIComponent(selected.target)}&name=${encodeURIComponent(selected.name)}&minutes=30`);
+  // getContext("2d") = 2차원 그리기 도구(펜)를 얻는다. g 로 선/글자를 그린다.
   const c = document.getElementById("chart"), g = c.getContext("2d");
-  g.clearRect(0, 0, c.width, c.height);
-  if (data.length < 2) return;
+  g.clearRect(0, 0, c.width, c.height);  // 이전 그림 지우기
+  if (data.length < 2) return;  // 점이 1개 이하면 선을 이을 수 없으므로 그리지 않는다
   const xs = data.map(d => d.ts), ys = data.map(d => d.value);
+  // x0~x1: 시간 범위, y1: 값의 최댓값(최소 1 보장 → 모든 값이 0 일 때 0 으로 나누는 오류를 막음).
+  // Math.min(...xs) 의 "..." 는 배열을 낱개 인자로 펼치는 스프레드 문법. pad = 그래프 가장자리 여백(픽셀).
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, 1), pad = 24;
   g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.beginPath();
   data.forEach((d, i) => {
+    // 값 → 화면 좌표 변환: (값 - 최솟값) / (범위) 로 0~1 비율을 구한 뒤 도화지 크기에 곱한다.
+    // "|| 1" : 시간 범위가 0 (점이 같은 시각)이면 0 으로 나누는 것을 막는다.
+    // y 는 화면에서 아래로 갈수록 커지므로 "높이 - ..." 로 뒤집어 값이 클수록 위에 그려지게 한다.
     const x = pad + (d.ts - x0) / ((x1 - x0) || 1) * (c.width - 2 * pad);
     const y = c.height - pad - d.value / y1 * (c.height - 2 * pad);
-    i ? g.lineTo(x, y) : g.moveTo(x, y);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);  // 첫 점(i=0)은 펜을 옮기기만(moveTo), 나머지는 선을 이어 그린다(lineTo)
   });
   g.stroke();
   g.fillStyle = "#94a3b8"; g.font = "12px sans-serif";
-  g.fillText("max " + y1.toFixed(1), 6, 14);
+  g.fillText("max " + y1.toFixed(1), 6, 14);  // 왼쪽 위에 최댓값 표시(소수점 1자리)
 }
 
+// setInterval(함수, 밀리초) = 일정 시간마다 함수를 반복 호출. 5000ms = 5초: 수집 주기(10초)보다 짧아 변화를 놓치지 않고,
+// 너무 짧아 서버에 부담을 주지 않는 절충값. 처음 한 번은 바로 실행해 빈 화면 시간을 없앤다.
 refresh(); setInterval(refresh, 5000);   // 5초마다 갱신
 </script>
 </body>

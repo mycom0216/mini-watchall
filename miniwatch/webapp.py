@@ -1,7 +1,7 @@
 """웹 서버: JSON API + 정적 대시보드. 표준 라이브러리(http.server)만 사용한다.
 
 [이 파일이 하는 일] 저장된 데이터를 브라우저/외부 도구가 볼 수 있게 HTTP 로 제공한다.
-[입력] HTTP GET 요청 (/, /healthz, /api/latest, /api/series, /api/alerts)
+[입력] HTTP GET 요청 (/, /healthz, /api/latest, /api/series, /api/alerts, /api/assets, /api/inspections)
 [출력] HTML 1개(static/index.html) 또는 JSON
 [연결되는 파일] storage.py(데이터 조회), static/index.html(화면), __main__.py(서버 기동)
 
@@ -11,38 +11,63 @@
 - 읽기 전용 API 만 제공한다 (쓰기/명령 실행 기능 없음).
 - 정적 파일은 화이트리스트 한 개(index.html)만 제공 → 경로 조작(../) 공격 면적이 없다.
 - 응답 헤더에 CSP/nosniff 를 붙여 XSS 피해를 줄이고, 프런트는 textContent 로만 값을 넣는다.
+
+용어 풀이
+---------
+- HTTP 요청/응답: 브라우저가 "이 주소(경로)를 달라"고 요청(GET)하면 서버가 "상태코드 + 헤더 + 본문"으로 답한다.
+- API: 프로그램끼리 주고받는 약속된 주소 모음. 여기서는 /api/... 주소가 JSON 데이터를 돌려준다.
+- 바인딩(bind): 서버가 특정 IP·포트에서 접속을 기다리도록 자리 잡는 것.
+- XSS(크로스사이트 스크립팅): 공격자가 넣은 <script> 같은 코드가 다른 사람의 브라우저에서 실행되는 공격.
+- CSP(Content-Security-Policy): 브라우저에게 "이 출처의 코드/자원만 허용하라"고 알려 주는 응답 헤더. XSS 의 2차 방어선.
 """
+# 타입 힌트를 문자열처럼 미뤄 해석(순환 참조 방지, 최신 표기 허용).
 from __future__ import annotations
 
-import json
+import json  # 파이썬 dict/list 를 JSON 문자열로 바꿔(dumps) API 응답 본문을 만든다.
+# BaseHTTPRequestHandler = 요청 한 건을 처리하는 클래스의 부모(do_GET 등을 우리가 채운다).
+# ThreadingHTTPServer    = 요청마다 별도 스레드를 만들어 동시에 여러 접속을 처리하는 서버(한 요청이 느려도 다른 요청이 안 막힘).
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from pathlib import Path  # 파일 경로를 문자열 대신 객체로 다루는 모듈. OS 마다 다른 경로 구분자(\ /)를 알아서 처리한다.
+from urllib.parse import parse_qs, urlparse  # URL 을 경로/쿼리로 쪼개고, "?a=1&b=2" 를 dict 로 바꾸는 도구
 
-from .storage import Storage
+from .storage import Storage  # 데이터를 읽어 올 저장소
 
+# __file__ = 이 파이썬 파일의 경로. .parent = 폴더. 거기에 "/" 연산자로 하위 경로를 이어 붙인다(Path 의 문법).
+# 실행 위치(현재 폴더)와 상관없이 항상 miniwatch/static/index.html 을 정확히 찾기 위해 __file__ 기준으로 만든다.
 _INDEX = Path(__file__).parent / "static" / "index.html"
 
 
 def make_handler(storage: Storage):
-    """Storage 를 주입한 요청 처리 클래스를 만든다. (전역 변수 없이 테스트에서 임시 DB 를 쓰기 위함)"""
+    """Storage 를 주입한 요청 처리 클래스를 만든다. (전역 변수 없이 테스트에서 임시 DB 를 쓰기 위함)
+
+    "주입(injection)" = 클래스가 쓸 부품(storage)을 밖에서 넘겨주는 방식. 함수 안에서 클래스를 정의(클로저)하면
+    Handler 가 바깥 함수의 storage 변수를 그대로 기억해서 쓸 수 있다.
+    http.server 는 요청마다 Handler 객체를 새로 만들기 때문에, 이렇게 해야 storage 를 넘겨줄 방법이 생긴다.
+    """
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: bytes, ctype: str) -> None:
+            """공통 응답 보내기. code=상태코드, body=본문(bytes), ctype=본문 종류(Content-Type). 보안 헤더를 항상 붙인다."""
             self.send_response(code)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(body)))  # 본문 길이(바이트): 브라우저가 어디까지 읽을지 알려 줌
+            # nosniff: 브라우저가 Content-Type 을 무시하고 내용을 "추측"해 스크립트로 실행하는 것을 금지한다.
             self.send_header("X-Content-Type-Options", "nosniff")
+            # CSP 풀이: default-src 'self' = 기본적으로 같은 출처(이 서버)의 자원만 허용(외부 스크립트/이미지 차단).
+            # style/script 'unsafe-inline' = index.html 안의 <style>/<script> 를 쓰기 위한 예외(파일 분리 없이 단일 파일로 두려는 선택).
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+            # no-store: 브라우저가 응답을 저장하지 않게 해 항상 최신 모니터링 값을 보게 한다.
             self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            self.end_headers()  # 헤더 끝(빈 줄)을 알리고 이후부터 본문
             self.wfile.write(body)
 
         def _json(self, obj, code: int = 200) -> None:
+            """파이썬 객체를 JSON 으로 응답한다. 상태코드 기본 200(성공). charset=utf-8 로 한글이 깨지지 않게 한다."""
             self._send(code, json.dumps(obj).encode(), "application/json; charset=utf-8")
 
         def do_GET(self):  # noqa: N802 (http.server 규약상 이름 고정)
-            url = urlparse(self.path)
-            q = parse_qs(url.query)
+            """GET 요청이 올 때 자동 호출된다(메서드 이름이 do_GET 이어야 http.server 가 찾는다). 경로에 따라 분기한다."""
+            url = urlparse(self.path)  # self.path 예: "/api/series?target=local&name=cpu_percent"
+            q = parse_qs(url.query)  # 쿼리스트링을 {"target": ["local"], ...} 로. 값이 "리스트"인 점에 주의(같은 키 반복 허용)
             if url.path in ("/", "/index.html"):
                 self._send(200, _INDEX.read_bytes(), "text/html; charset=utf-8")
             elif url.path == "/healthz":  # 이 앱 자체의 헬스체크 (자기 자신도 모니터링 대상이 될 수 있음)
@@ -57,21 +82,28 @@ def make_handler(storage: Storage):
                 self._json(storage.recent_inspections())
             elif url.path == "/api/series":
                 try:
-                    target = q["target"][0]
+                    target = q["target"][0]  # 첫 번째 값만 사용. 키가 없으면 KeyError
                     name = q["name"][0]
+                    # 1440 = 24시간 × 60분. 너무 큰 값으로 DB 를 크게 훑는(서비스 거부, DoS) 요청을 막는 상한.
                     minutes = min(float(q.get("minutes", ["30"])[0]), 1440)  # 최대 24시간으로 제한
                 except (KeyError, ValueError):
+                    # 400 = Bad Request(요청이 잘못됨). 필수 값 누락(KeyError)이나 숫자가 아닌 minutes(ValueError)일 때.
                     return self._json({"error": "target, name 필수 / minutes 는 숫자"}, 400)
                 self._json(storage.series(target, name, minutes))
             else:
+                # 404 = Not Found. 허용 목록에 없는 모든 경로(예: "/../../etc/passwd")는 파일을 열지 않고 그냥 404 로 답한다.
                 self._json({"error": "not found"}, 404)
 
         def log_message(self, fmt, *args):  # 접속 로그 소음 제거
-            pass
+            pass  # 기본 동작은 요청마다 콘솔에 한 줄씩 출력. 대시보드가 5초마다 호출하므로 비워서 끈다.
 
     return Handler
 
 
 def create_server(  # port=0 을 주면 OS 가 빈 포트를 배정한다(테스트용)
     storage: Storage, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
+    """웹 서버 객체를 만든다(아직 시작 전). 시작은 호출한 쪽에서 serve_forever() 로 한다.
+
+    host: 접속을 받을 주소(기본 127.0.0.1 = 이 PC 에서만 접속 가능). port: 포트 번호(기본 8000).
+    """
     return ThreadingHTTPServer((host, port), make_handler(storage))
