@@ -51,6 +51,10 @@ def make_handler(storage: Storage):
                 self._json(storage.latest())
             elif url.path == "/api/alerts":
                 self._json(storage.recent_alerts())
+            elif url.path == "/api/assets":
+                self._json(storage.assets())
+            elif url.path == "/api/inspections":
+                self._json(storage.recent_inspections())
             elif url.path == "/api/series":
                 try:
                     target = q["target"][0]

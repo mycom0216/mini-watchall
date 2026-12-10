@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 
 from miniwatch.alerts import AlertEngine, Rule
-from miniwatch.collectors import Sample, check_http, check_tcp, collect_server
+from miniwatch.collectors import Sample, check_http, check_tcp, collect_server, list_assets
 from miniwatch.storage import Storage
 from miniwatch.webapp import create_server
 
@@ -116,6 +116,12 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual({s.name: s.value for s in check_http("file:///etc/passwd")}["up"], 0.0)
 
 
+class AssetTest(unittest.TestCase):
+    def test_설정에서_자산_목록_생성(self):
+        cfg = {"checks": [{"type": "tcp", "host": "h", "port": 1}, {"type": "dns", "host": "d"}]}
+        self.assertEqual([a[0] for a in list_assets(cfg)], ["local", "tcp:h:1", "dns:d"])
+
+
 class IntegrationTest(unittest.TestCase):
     def test_서비스_중단과_복구_흐름(self):
         """포트 닫힘 2회 연속 → FIRING → 다시 열림 → RESOLVED"""
@@ -154,6 +160,11 @@ class WebApiTest(unittest.TestCase):
                 self.assertEqual(get("/api/latest")[0]["value"], 12.5)
                 self.assertEqual(get("/api/alerts")[0]["state"], "FIRING")
                 self.assertEqual(len(get("/api/series?target=local&name=cpu_percent")), 1)
+                st.sync_assets([("local", "server", "x")])
+                st.sync_assets([("local", "server", "y")])   # 재등록해도 중복되지 않고 설명만 갱신
+                st.save_inspections("r1", [("Python 버전", "PASS", "3.14")])
+                self.assertEqual([a["description"] for a in get("/api/assets")], ["y"])
+                self.assertEqual(get("/api/inspections")[0]["level"], "PASS")
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/api/series")   # 필수 파라미터 누락
                 self.assertEqual(cm.exception.code, 400)

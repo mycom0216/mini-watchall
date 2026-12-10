@@ -99,6 +99,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="설치 전 환경 사전 점검")
     p.add_argument("--config", default="config.json")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--save-db", metavar="DB경로", help="점검 결과를 SQLite(inspections 테이블)에 저장 — 대시보드의 예방점검 이력에 표시")
     args = p.parse_args()
 
     check_python()
@@ -116,6 +117,14 @@ def main() -> int:
     fails = sum(1 for r in results if r[0] == "FAIL")
     warns = sum(1 for r in results if r[0] == "WARN")
     print(f"\n요약: FAIL {fails} / WARN {warns} / PASS {len(results) - fails - warns}")
+    if args.save_db:
+        # 프로젝트 루트의 miniwatch 패키지를 불러와 저장한다(스크립트는 프로젝트 안에서 실행한다고 가정)
+        import time
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from miniwatch.storage import Storage
+        Storage(args.save_db).save_inspections(time.strftime("%Y%m%d-%H%M%S"), [(i, lv, d) for lv, i, d in results])
+        print(f"점검 결과를 {args.save_db} 에 저장했습니다.")
     return 1 if fails else 0
 
 

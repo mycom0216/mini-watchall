@@ -38,6 +38,24 @@ CREATE TABLE IF NOT EXISTS alerts (
     severity TEXT NOT NULL,
     message  TEXT NOT NULL
 );
+
+-- 감시 대상(자산) 목록. 시작할 때 config.json 에서 동기화한다. metrics.target / alerts.target 과 논리적으로 연결된다.
+CREATE TABLE IF NOT EXISTS assets (
+    target        TEXT PRIMARY KEY,   -- 예: local, tcp:127.0.0.1:8080
+    kind          TEXT NOT NULL,      -- server / tcp / http / dns
+    description   TEXT NOT NULL,
+    registered_ts REAL NOT NULL
+);
+
+-- 예방점검 결과 이력. scripts/precheck.py --save-db 로 기록한다.
+CREATE TABLE IF NOT EXISTS inspections (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts     REAL NOT NULL,
+    run_id TEXT NOT NULL,             -- 같은 점검 1회에 속한 항목들을 묶는 값
+    item   TEXT NOT NULL,             -- 점검 항목명
+    level  TEXT NOT NULL,             -- PASS / WARN / FAIL
+    detail TEXT NOT NULL
+);
 """
 
 
@@ -71,6 +89,32 @@ class Storage:
                 "INSERT INTO alerts(ts,rule,target,state,severity,message) VALUES (?,?,?,?,?,?)",
                 (ts, rule, target, state, severity, message),
             )
+
+    def sync_assets(self, assets: list[tuple[str, str, str]]) -> None:
+        """감시 대상을 assets 테이블에 등록(이미 있으면 설명만 갱신). 재시작해도 중복되지 않는다(UPSERT)."""
+        with self._write_lock, closing(self._connect()) as db, db:
+            db.executemany(
+                "INSERT INTO assets(target,kind,description,registered_ts) VALUES (?,?,?,?) "
+                "ON CONFLICT(target) DO UPDATE SET kind=excluded.kind, description=excluded.description",
+                [(t, k, d, time.time()) for t, k, d in assets],
+            )
+
+    def save_inspections(self, run_id: str, rows: list[tuple[str, str, str]], ts: float | None = None) -> None:
+        """예방점검 1회분(항목, 결과, 상세)을 한꺼번에 저장한다."""
+        ts = ts if ts is not None else time.time()
+        with self._write_lock, closing(self._connect()) as db, db:
+            db.executemany(
+                "INSERT INTO inspections(ts,run_id,item,level,detail) VALUES (?,?,?,?,?)",
+                [(ts, run_id, i, lv, d) for i, lv, d in rows],
+            )
+
+    def assets(self) -> list[dict]:
+        with closing(self._connect()) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM assets ORDER BY target")]
+
+    def recent_inspections(self, limit: int = 50) -> list[dict]:
+        with closing(self._connect()) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM inspections ORDER BY id DESC LIMIT ?", (limit,))]
 
     def purge_older_than(self, days: float) -> int:
         """보관 기간이 지난 측정값 삭제 (DB 무한 증가 방지). 삭제 건수를 반환."""

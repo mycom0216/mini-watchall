@@ -18,7 +18,7 @@ import threading
 import time
 
 from .alerts import AlertEngine, rules_from_config, send_webhook
-from .collectors import run_checks
+from .collectors import list_assets, run_checks
 from .storage import Storage
 from .webapp import create_server
 
@@ -65,6 +65,7 @@ def main() -> None:
         config = json.load(f)
 
     storage = Storage(args.db)
+    storage.sync_assets(list_assets(config))  # 감시 대상(자산)을 DB 에 등록
     stop = threading.Event()
     t = threading.Thread(target=collect_loop, args=(config, storage, stop), daemon=True)
     t.start()

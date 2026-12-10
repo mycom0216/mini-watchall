@@ -144,6 +144,25 @@ def check_dns(hostname: str) -> list[Sample]:
         return [Sample(target, "up", 0.0)]
 
 
+def list_assets(config: dict) -> list[tuple[str, str, str]]:
+    """설정(config)에서 감시 대상 "자산(asset)" 목록을 만든다. 반환: (target, kind, 설명) 목록.
+
+    WatchAll 의 'IT 자산 관리'를 작게 흉내 낸 것이다. target 문자열 규칙은 위 점검 함수들과 반드시 같아야
+    metrics.target 과 assets.target 으로 서로 연결(조인)할 수 있다.
+    """
+    assets: list[tuple[str, str, str]] = []
+    if config.get("server", {}).get("enabled", True):
+        assets.append(("local", "server", "모니터링 서버 자체(CPU/메모리/디스크)"))
+    for c in config.get("checks", []):
+        if c["type"] == "tcp":
+            assets.append((f"tcp:{c['host']}:{int(c['port'])}", "tcp", f"TCP 포트 {c['host']}:{c['port']}"))
+        elif c["type"] == "http":
+            assets.append((f"http:{c['url']}", "http", f"HTTP 서비스 {c['url']}"))
+        elif c["type"] == "dns":
+            assets.append((f"dns:{c['host']}", "dns", f"DNS 조회 {c['host']}"))
+    return assets
+
+
 def run_checks(config: dict) -> list[Sample]:
     """설정(config)에 적힌 모든 점검을 한 번 수행해 Sample 목록을 돌려준다."""
     samples: list[Sample] = []
