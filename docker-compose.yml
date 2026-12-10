@@ -1,0 +1,16 @@
+# 사용법: docker compose up --build   → http://127.0.0.1:8000
+# 주의: 컨테이너 안에서 측정되는 CPU/메모리/디스크는 "호스트 PC"가 아니라 컨테이너가 보는 값이다.
+#       (호스트 자원 감시는 에이전트를 호스트에서 직접 실행하는 것을 권장)
+services:
+  miniwatch:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"   # 로컬에서만 접근 가능하도록 제한
+    volumes:
+      - ./config.json:/data/config.json:ro
+      - miniwatch-data:/db
+    environment:
+      # 웹훅 URL 은 .env 파일(커밋 금지)로 주입. 비어 있으면 웹훅 비활성.
+      - MINIWATCH_WEBHOOK_URL=${MINIWATCH_WEBHOOK_URL:-}
+volumes:
+  miniwatch-data:
