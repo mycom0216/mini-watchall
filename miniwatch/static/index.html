@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>mini-watchall 대시보드</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: "Malgun Gothic", system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  header { padding: 14px 24px; background: #1e293b; display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 18px; margin: 0; }
+  main { padding: 20px 24px; display: grid; gap: 20px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: #94a3b8; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .card { background: #1e293b; border-radius: 8px; padding: 12px; border-left: 5px solid #475569; cursor: pointer; }
+  .card.up { border-left-color: #22c55e; } .card.down { border-left-color: #ef4444; }
+  .card .t { font-size: 13px; word-break: break-all; } .card .v { font-size: 12px; color: #94a3b8; margin-top: 6px; }
+  .badge { font-weight: bold; } .up .badge { color: #22c55e; } .down .badge { color: #ef4444; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; background: #1e293b; border-radius: 8px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #334155; }
+  .FIRING { color: #f87171; } .RESOLVED { color: #4ade80; }
+  canvas { width: 100%; height: 180px; background: #1e293b; border-radius: 8px; }
+  #sel { font-size: 12px; color: #94a3b8; }
+</style>
+</head>
+<body>
+<header><h1>mini-watchall</h1><span id="clock"></span></header>
+<main>
+  <section><h2>대상 상태 (카드를 클릭하면 그래프 표시)</h2><div class="cards" id="cards"></div></section>
+  <section><h2>추이 그래프 <span id="sel"></span></h2><canvas id="chart" width="900" height="180"></canvas></section>
+  <section><h2>최근 알림</h2>
+    <table><thead><tr><th>시각</th><th>상태</th><th>규칙</th><th>심각도</th><th>내용</th></tr></thead>
+    <tbody id="alerts"></tbody></table></section>
+</main>
+<script>
+// 보안: 서버에서 받은 값은 innerHTML 이 아니라 textContent 로만 넣는다 (XSS 방지).
+let selected = null;   // 그래프로 보고 있는 {target, name}
+
+const fmt = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR");
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+
+async function getJSON(url) { const r = await fetch(url); return r.json(); }
+
+async function refresh() {
+  const latest = await getJSON("/api/latest");
+  document.getElementById("clock").textContent = new Date().toLocaleString("ko-KR");
+
+  // 대상(target)별로 지표를 묶는다.
+  const byTarget = {};
+  for (const m of latest) (byTarget[m.target] ||= {})[m.name] = m.value;
+
+  const cards = document.getElementById("cards");
+  cards.replaceChildren();
+  for (const [target, metrics] of Object.entries(byTarget)) {
+    // 'up' 지표가 있으면 그 값으로, 서버 자원 카드(local)는 항상 정상 표시
+    const isDown = metrics.up === 0;
+    const card = el("div", undefined, "card " + (isDown ? "down" : "up"));
+    const t = el("div", undefined, "t");
+    t.append(el("span", isDown ? "DOWN " : "UP ", "badge"), document.createTextNode(target));
+    const v = el("div", Object.entries(metrics).filter(([k]) => k !== "up")
+      .map(([k, x]) => `${k}=${x}`).join("  "), "v");
+    card.append(t, v);
+    // 클릭하면 대표 지표의 그래프를 본다 (서버: cpu, 그 외: latency, 없으면 up)
+    const name = "cpu_percent" in metrics ? "cpu_percent" : ("latency_ms" in metrics ? "latency_ms" : "up");
+    card.onclick = () => { selected = { target, name }; drawChart(); };
+    cards.append(card);
+    if (!selected) selected = { target, name };
+  }
+  drawChart();
+
+  const alerts = await getJSON("/api/alerts");
+  const tb = document.getElementById("alerts");
+  tb.replaceChildren();
+  for (const a of alerts) {
+    const tr = el("tr");
+    tr.append(el("td", fmt(a.ts)), el("td", a.state, a.state), el("td", a.rule), el("td", a.severity), el("td", a.message));
+    tb.append(tr);
+  }
+}
+
+async function drawChart() {
+  if (!selected) return;
+  document.getElementById("sel").textContent = `- ${selected.target} / ${selected.name} (최근 30분)`;
+  const data = await getJSON(`/api/series?target=${encodeURIComponent(selected.target)}&name=${encodeURIComponent(selected.name)}&minutes=30`);
+  const c = document.getElementById("chart"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  if (data.length < 2) return;
+  const xs = data.map(d => d.ts), ys = data.map(d => d.value);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, 1), pad = 24;
+  g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.beginPath();
+  data.forEach((d, i) => {
+    const x = pad + (d.ts - x0) / ((x1 - x0) || 1) * (c.width - 2 * pad);
+    const y = c.height - pad - d.value / y1 * (c.height - 2 * pad);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  });
+  g.stroke();
+  g.fillStyle = "#94a3b8"; g.font = "12px sans-serif";
+  g.fillText("max " + y1.toFixed(1), 6, 14);
+}
+
+refresh(); setInterval(refresh, 5000);   // 5초마다 갱신
+</script>
+</body>
+</html>
