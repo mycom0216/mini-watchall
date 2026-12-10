@@ -11,6 +11,7 @@
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 장애 3종 재현·원인 분석·대응 절차서 |
 | [docs/CUSTOMER_GUIDE.md](docs/CUSTOMER_GUIDE.md) | 비전문가용 대시보드 사용 안내 |
 | [docs/RESUME_SUMMARY.md](docs/RESUME_SUMMARY.md) | 이력서·면접용 요약 |
+| [docs/deliverables/](docs/deliverables/) | 제출용 문서 5종 × (PDF, PPTX): 요구사항분석서(목차·개요), 요구사항명세서, 순서도, 포트폴리오, 데이터정의서(ERD) |
 
 ## 1. 무엇을 하는가
 
@@ -22,6 +23,7 @@
 | 웹 대시보드 | 대상별 UP/DOWN 카드, 추이 그래프, 최근 알림 목록 (외부 CDN 없이 오프라인 동작) |
 | 알림 통지(선택) | 웹훅(Slack/Teams 호환 JSON). URL 은 환경변수로만 주입 |
 | 이력 저장 | SQLite, 보관기간(retention) 지난 데이터 자동 삭제 |
+| IT 자산·예방점검 | 감시 대상을 assets 테이블에 등록, `precheck.py --save-db` 로 점검 이력 저장 후 대시보드에 표시 (WatchAll 의 IT 자산 관리·예방점검체계 개념) |
 
 ## 2. 구조도
 
@@ -54,7 +56,7 @@
 | `scripts/precheck.py` | 설치 전 고객 환경 사전 점검(Python·OS·메모리·디스크·포트·대상 도달) |
 | `scripts/demo_service.py` | 장애 재현용 가짜 서비스(중단/복구 반복) |
 | `scripts/fault_inject.py` | 장애 주입(CPU 부하 / 응답 지연 / 서비스 중단) |
-| `tests/test_all.py` | 자동 테스트 11개 |
+| `tests/test_all.py` | 자동 테스트 12개 |
 
 ## 3. 실행 방법 (Windows, Docker 불필요)
 
@@ -99,7 +101,7 @@ python -m unittest discover -s tests -t . -v
 - 통합: 포트 닫힘 2회 → FIRING → 포트 열림 → RESOLVED
 - 웹 API: 응답 JSON, 필수 파라미터 누락 400, 경로 조작 404
 
-결과: 11개 테스트 모두 통과. 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
+결과: 12개 테스트 모두 통과. 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
 
 ## 5. 핵심 설계 이유 (면접 대비)
 
@@ -154,7 +156,7 @@ python -m unittest discover -s tests -t . -v
 공고의 "AI를 활용한 기술 이슈 해결"에 맞춰, 이 프로젝트에서 AI(Claude Code)를 어떻게 썼는지 밝힙니다.
 
 - **사용한 부분**: 회사·공고 조사, 구조 설계 초안, 코드·테스트·문서의 초안 작성, 테스트 실패/경고 원인 분석(unittest 탐색 오류, `HTTPError` ResourceWarning 등), 장애 재현 후 로그 해석 보조.
-- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 11개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
+- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 12개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
 - **원칙**: AI 출력은 그대로 믿지 않고 실행 결과로 검증, 비밀값·개인정보는 AI 입력과 코드에 넣지 않음, 설명할 수 없는 코드는 쓰지 않음.
 - **면접 대비**: 위 코드의 동작 원리(상태 기계, TCP connect, no-data 처리 등)는 본인이 직접 설명할 수 있어야 합니다. 코드를 읽으며 `for_count` 를 바꿔 실험해 보세요.
 
@@ -168,3 +170,14 @@ python -m unittest discover -s tests -t . -v
 - 시계열 저장은 SQLite 라 대규모에는 부적합.
 - Docker 는 파일만 작성(미검증), 쿠버네티스는 미구현.
 - 장애 재현은 localhost 환경 기준이며, 실제 고객망(방화벽·프록시·다중 서버)에서의 검증은 하지 못했습니다.
+
+## 9. 제출용 문서(PDF·PPTX) 다시 만들기
+
+`docs/deliverables/` 의 문서는 `tools/` 의 스크립트로 생성합니다(내용: `tools/content.py`, 그림: `tools/diagrams.py`).
+
+```powershell
+pip install -r tools/requirements-docs.txt
+python tools/build_docs.py
+```
+
+⚠ PDF 는 쪽 구성을 직접 확인했지만, PPTX 는 이 PC 에 PowerPoint/LibreOffice 가 없어 **슬라이드 배치를 화면으로 확인하지 못했습니다.** 제출 전 PowerPoint 에서 한 번 열어 글자 넘침을 확인하세요.
