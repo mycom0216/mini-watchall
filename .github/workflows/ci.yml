@@ -1,0 +1,121 @@
+# 원격 검증(CI) — GitHub 의 리눅스 서버에서 "내 PC 에서는 못 해 본 것"을 실제로 실행해 확인한다.
+# [왜 필요한가] 개발 PC(Windows)에는 Docker·kubectl·리눅스가 없어 ① 여러 Python 버전 ② 실제 리눅스 Bash
+#   ③ Docker 이미지 빌드 ④ 쿠버네티스 배포 를 검증하지 못했다. GitHub Actions 는 이것들이 갖춰진 임시 리눅스
+#   서버를 무료로 빌려 주므로(공개 저장소), 같은 코드를 거기서 돌려 결과(성공/실패)를 남긴다.
+# [읽는 법] jobs 아래 이름 하나가 "작업 하나"이고, 서로 독립된 서버에서 동시에 실행된다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:      # Actions 탭에서 수동 실행 버튼도 허용
+
+permissions:
+  contents: read          # 저장소를 읽기만 한다(쓰기 권한 없음 = 최소 권한)
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # ① 여러 Python 버전에서 단위 테스트 (README 의 "3.10 이상"이라는 주장을 실제로 확인)
+  # ---------------------------------------------------------------------------
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false                       # 한 버전이 실패해도 나머지 버전 결과는 끝까지 본다
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt pyyaml     # pyyaml 은 k8s 매니페스트 테스트용(개발 전용)
+      - run: python -m unittest discover -s tests -t . -v
+
+  # ---------------------------------------------------------------------------
+  # ② 실제 리눅스에서 Bash 스크립트: 정적 분석 + 실행(Git Bash 에서는 못 본 /proc, getent 경로 포함)
+  # ---------------------------------------------------------------------------
+  bash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (정적 분석)
+        run: shellcheck -s bash scripts/linux/*.sh
+      - name: server_check.sh 실행 (열린 포트 1개 + 닫힌 포트 1개)
+        run: |
+          python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          set +e
+          bash scripts/linux/server_check.sh -p 127.0.0.1:8123 -p 127.0.0.1:59999 -d localhost -c config.example.json | tee out.txt
+          echo "종료코드=$?" | tee -a out.txt
+          set -e
+          # 기대: 열린 포트 PASS, 닫힌 포트 FAIL, 따라서 종료코드 1
+          grep -E "PASS.*8123" out.txt
+          grep -E "FAIL.*59999" out.txt
+          grep -q "종료코드=1" out.txt
+          # 리눅스에서는 메모리(/proc/meminfo)·부하(/proc/loadavg)·DNS(getent)를 점검해야 한다 → "못함" 이 나오면 실패
+          ! grep -E "점검하지 못함" out.txt
+
+  # ---------------------------------------------------------------------------
+  # ③ Docker: 이미지 빌드 → 실행 → /healthz → 비 root 확인
+  # ---------------------------------------------------------------------------
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t mini-watchall:1.0 .
+      - name: 컨테이너 실행과 점검
+        run: |
+          docker run -d --name mw -p 8000:8000 -v "$PWD/config.example.json:/data/config.json:ro" mini-watchall:1.0
+          for i in $(seq 1 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          curl -fs localhost:8000/healthz
+          echo; echo "컨테이너 사용자: $(docker exec mw id -u) (1000 이어야 한다)"
+          test "$(docker exec mw id -u)" = "1000"
+          sleep 12
+          curl -fs localhost:8000/api/latest | head -c 300; echo
+          docker logs mw | tail -5
+
+  # ---------------------------------------------------------------------------
+  # ④ 쿠버네티스: kind(Docker 안에 만드는 실제 클러스터)에 매니페스트를 배포하고 동작 확인
+  # ---------------------------------------------------------------------------
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t mini-watchall:1.0 .
+      - name: kind 클러스터 생성 + 이미지 적재
+        run: |
+          kind version
+          kind create cluster --wait 120s
+          kind load docker-image mini-watchall:1.0
+      - name: 배포
+        run: |
+          kubectl apply -k k8s
+          kubectl -n miniwatch rollout status deployment/miniwatch --timeout=180s
+          kubectl -n miniwatch get pods,svc,networkpolicy -o wide
+      - name: 동작 확인(포트포워딩으로 /healthz, /api/latest)
+        run: |
+          kubectl -n miniwatch port-forward svc/miniwatch 8000:8000 >/dev/null 2>&1 &
+          sleep 3
+          for i in $(seq 1 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          curl -fs localhost:8000/healthz; echo
+          sleep 25      # 설정의 수집 주기(10초)가 몇 번 돌 시간
+          curl -fs localhost:8000/api/latest | python3 -c "
+          import sys, json
+          rows = json.load(sys.stdin)
+          up = {r['target']: r['value'] for r in rows if r['name'] == 'up'}
+          print('up 지표:', up)
+          assert up.get('tcp:127.0.0.1:8000') == 1.0 and up.get('http:http://127.0.0.1:8000/healthz') == 1.0
+          "
+      - name: 보안 설정이 실제로 적용됐는지 (비 root, 읽기 전용 파일시스템)
+        run: |
+          kubectl -n miniwatch get pod -l app=miniwatch -o jsonpath='{.items[0].spec.containers[0].securityContext}'; echo
+          kubectl -n miniwatch get pod -l app=miniwatch -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' | tee restarts.txt; echo
+          test "$(cat restarts.txt)" = "0"
+      - name: k8s_diag.sh 를 실제 클러스터에서 실행
+        run: bash scripts/linux/k8s_diag.sh miniwatch
+      - name: 실패 시 진단 정보
+        if: failure()
+        run: |
+          kubectl -n miniwatch describe pods || true
+          kubectl -n miniwatch logs -l app=miniwatch --tail=50 || true
