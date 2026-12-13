@@ -1,12 +1,14 @@
 """저장소 모듈: SQLite 에 측정값과 알림 이력을 저장한다.
 
-[이 파일이 하는 일] metrics(측정값)·alerts(알림 이력) 테이블을 만들고 저장/조회/삭제를 제공한다.
+[이 파일이 하는 일] 테이블 4개(metrics 측정값, alerts 알림 이력, assets 감시 대상, inspections 예방점검 이력)를
+  만들고 저장/조회/삭제를 제공한다. (삭제는 metrics 만 보관기간에 따라 지운다)
 [입력] Sample 목록(collectors.py), 알림 이벤트 값(__main__.py 가 alerts.py 결과를 넘김)
 [출력] dict 목록 — webapp.py 가 그대로 JSON 으로 응답한다
-[연결되는 파일] __main__.py(쓰기), webapp.py(읽기), collectors.py(Sample 타입)
+[연결되는 파일] __main__.py(쓰기), webapp.py(읽기), collectors.py(Sample 타입), scripts/precheck.py(점검 이력 저장)
 
-SQLite 를 고른 이유: 별도 DB 서버 설치 없이 파일 하나로 동작해 "로컬 재현"이 쉽고,
-시계열 규모(수집 주기 10초 × 수십 지표)에서는 충분하다. 실서비스라면 Prometheus/TSDB 로 교체할 부분.
+SQLite 를 고른 이유: 별도 DB 서버 설치 없이 파일 하나로 동작해 "로컬 재현"이 쉽다.
+이 프로젝트 규모(10초 주기, 지표 수십 개, 7일 보관 → 수백만 행 이하로 추정)에는 무리가 없을 것으로 보지만
+대용량 부하 시험은 하지 않았다. 실서비스라면 Prometheus 같은 시계열 전용 저장소로 교체할 부분이다.
 
 동시성 주의: 수집 스레드와 웹 서버 스레드가 같은 DB 를 쓰므로
 스레드마다 새 연결을 열고(connect()), 쓰기는 Lock 으로 직렬화한다.

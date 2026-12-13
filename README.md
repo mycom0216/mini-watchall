@@ -56,11 +56,13 @@
 | `scripts/precheck.py` | 설치 전 고객 환경 사전 점검(Python·OS·메모리·디스크·포트·대상 도달) |
 | `scripts/demo_service.py` | 장애 재현용 가짜 서비스(중단/복구 반복) |
 | `scripts/fault_inject.py` | 장애 주입(CPU 부하 / 응답 지연 / 서비스 중단) |
-| `tests/test_all.py` | 자동 테스트 12개 |
+| `tests/test_all.py` | 자동 테스트 15개 |
 
 ## 3. 실행 방법 (Windows, Docker 불필요)
 
-필요: Python 3.10+ (개발·검증은 3.14, Windows 11)
+필요: Python 3.10+ 권장 (**실제로 개발·테스트한 버전은 3.14 / Windows 11 뿐**, 다른 버전은 미검증)
+
+> 개발 언어 안내: 와치텍 채용 안내문에는 요구하는 프로그래밍 언어가 적혀 있지 않습니다(요구 분야: 네트워크·서버·쿠버네티스·보안). Python 은 지원자가 점검 도구를 만들기 쉬워 고른 것이며, 회사의 내부 기술 스택은 확인하지 못했습니다.
 
 ```powershell
 pip install -r requirements.txt
@@ -101,7 +103,7 @@ python -m unittest discover -s tests -t . -v
 - 통합: 포트 닫힘 2회 → FIRING → 포트 열림 → RESOLVED
 - 웹 API: 응답 JSON, 필수 파라미터 누락 400, 경로 조작 404
 
-결과: 12개 테스트 모두 통과. 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
+결과: 15개 테스트 모두 통과. 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
 
 ## 5. 핵심 설계 이유 (면접 대비)
 
@@ -156,7 +158,7 @@ python -m unittest discover -s tests -t . -v
 공고의 "AI를 활용한 기술 이슈 해결"에 맞춰, 이 프로젝트에서 AI(Claude Code)를 어떻게 썼는지 밝힙니다.
 
 - **사용한 부분**: 회사·공고 조사, 구조 설계 초안, 코드·테스트·문서의 초안 작성, 테스트 실패/경고 원인 분석(unittest 탐색 오류, `HTTPError` ResourceWarning 등), 장애 재현 후 로그 해석 보조.
-- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 12개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
+- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 15개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
 - **원칙**: AI 출력은 그대로 믿지 않고 실행 결과로 검증, 비밀값·개인정보는 AI 입력과 코드에 넣지 않음, 설명할 수 없는 코드는 쓰지 않음.
 - **면접 대비**: 위 코드의 동작 원리(상태 기계, TCP connect, no-data 처리 등)는 본인이 직접 설명할 수 있어야 합니다. 코드를 읽으며 `for_count` 를 바꿔 실험해 보세요.
 

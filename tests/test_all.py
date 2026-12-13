@@ -1,7 +1,7 @@
-"""자동 테스트(총 12개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
+"""자동 테스트(총 15개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
 [연결] miniwatch 의 alerts/collectors/storage/webapp 전부. 포트는 OS 배정으로 충돌을 피하고,
 임시 DB 는 테스트 후 삭제되어 실제 miniwatch.db 에 영향이 없다.
-자동 테스트. 실행: python -m unittest discover -s tests -v
+실행: python -m unittest discover -s tests -v
 
 - 알림 엔진: 연속 위반 / 중복 억제 / 복구 / 대상 필터
 - 수집기: 실제 로컬 TCP·HTTP 서버를 띄워 UP/DOWN 을 진짜로 확인 (모킹 최소화)
@@ -25,7 +25,7 @@ import unittest  # 파이썬 내장 테스트 프레임워크
 import urllib.error  # 서버가 4xx/5xx 로 답할 때 발생하는 HTTPError 를 잡아 상태코드를 확인하려고 사용
 import urllib.request  # 테스트용 HTTP 클라이언트(우리 API 에 요청을 보냄)
 
-from miniwatch.alerts import AlertEngine, Rule  # 테스트 대상: 알림 엔진과 규칙
+from miniwatch.alerts import AlertEngine, Event, Rule, send_webhook  # 테스트 대상: 알림 엔진과 규칙
 from miniwatch.collectors import Sample, check_http, check_tcp, collect_server, list_assets  # 테스트 대상: 수집기들
 from miniwatch.storage import Storage  # 테스트 대상: DB 저장소
 from miniwatch.webapp import create_server  # 테스트 대상: 웹 서버
@@ -87,10 +87,53 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual([e.state for e in ev], ["RESOLVED"])
         self.assertEqual(eng.evaluate([Sample(t, "up", 0)]), [])   # 중복 해제 없음
 
+    def test_지표가_사라지면_연속_카운트도_끊긴다(self):
+        """위반 2번 → 지표 소실 → 위반 1번 은 '3번 연속'이 아니므로 FIRING 이 나오면 안 된다."""
+        eng = AlertEngine([Rule("slow", "latency_ms", ">", 500, for_count=3)])
+        t = "tcp:a:1"
+        slow = [Sample(t, "up", 1), Sample(t, "latency_ms", 900)]
+        down = [Sample(t, "up", 0)]  # 대상은 확인됐지만 latency_ms 는 없음
+        self.assertEqual(eng.evaluate(slow), [])
+        self.assertEqual(eng.evaluate(slow), [])
+        self.assertEqual(eng.evaluate(down), [])
+        self.assertEqual(eng.evaluate(slow), [])   # 카운트가 0 에서 다시 시작 → 아직 1번째
+        self.assertEqual(eng.evaluate(slow), [])
+        self.assertEqual([e.state for e in eng.evaluate(slow)], ["FIRING"])   # 새로 3번 연속
+
     def test_허용되지_않은_연산자는_거부(self):
         # with self.assertRaises(예외): 블록 안에서 그 예외가 발생해야 통과. 보안상 "__import__" 같은 문자열 연산자를 막는지 확인.
         with self.assertRaises(ValueError):
             AlertEngine([Rule("x", "up", "__import__", 0)])
+
+
+class WebhookTest(unittest.TestCase):
+    """send_webhook 이 실제 로컬 서버로 JSON 을 보내는지, 위험한 스킴은 보내지 않는지 검증한다."""
+
+    def test_웹훅_전송과_스킴_거부(self):
+        got = []   # 가짜 수신 서버가 받은 본문을 모아 둔다
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        ev = Event("service-down", "tcp:a:1", "FIRING", "critical", "테스트 메시지")
+        try:
+            send_webhook(f"http://127.0.0.1:{srv.server_port}/hook", ev)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(len(got), 1)
+        self.assertIn("[FIRING] service-down", got[0]["text"])
+        send_webhook("file:///etc/passwd", ev)   # 예외 없이 조용히 무시되어야 한다(전송 안 함)
+        # 연결 불가 주소여도 예외가 밖으로 새지 않아야 한다(수집 루프 보호)
+        send_webhook(f"http://127.0.0.1:{free_port()}/x", ev, timeout=1)
 
 
 class CollectorTest(unittest.TestCase):
@@ -153,6 +196,20 @@ class AssetTest(unittest.TestCase):
         self.assertEqual([a[0] for a in list_assets(cfg)], ["local", "tcp:h:1", "dns:d"])
 
 
+class StorageTest(unittest.TestCase):
+    """보관기간 삭제(purge_older_than)가 오래된 측정값만 지우는지 검증한다."""
+
+    def test_오래된_측정값만_삭제(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            now = time.time()
+            st.save_samples([Sample("local", "cpu_percent", 1)], ts=now - 10 * 86400)  # 10일 전
+            st.save_samples([Sample("local", "cpu_percent", 2)], ts=now)               # 방금
+            self.assertEqual(st.purge_older_than(7), 1)   # 7일 보관 → 10일 전 1건 삭제
+            self.assertEqual([r["value"] for r in st.series("local", "cpu_percent", 60)], [2.0])
+
+
 class IntegrationTest(unittest.TestCase):
     """수집기 + 알림 엔진을 함께 돌려 "장애 발생 → 복구" 전체 흐름이 이어지는지 검증한다(통합 테스트)."""
 
@@ -211,7 +268,10 @@ class WebApiTest(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/../../etc/passwd")
                 self.assertEqual(cm.exception.code, 404)
-                self.assertIn(b"mini-watchall", urllib.request.urlopen(base + "/").read())
+                html = urllib.request.urlopen(base + "/").read()
+                self.assertIn(b"mini-watchall", html)
+                # 스크립트 블록 안(주석 포함)에 닫는 태그가 또 있으면 브라우저가 스크립트를 중간에 끝내 화면이 비게 된다.
+                self.assertEqual(html.lower().count(b"</script>"), 1)
             finally:
                 server.shutdown()
                 server.server_close()

@@ -139,7 +139,7 @@ def check_http(url: str, timeout: float = 3.0, expect_status: int = 200) -> list
     status = 0  # 응답을 못 받으면 0 으로 남는다(0 = "상태코드 없음")
     try:
         # 보안: 설정 파일의 URL 만 호출하며, http/https 이외 스킴(file:// 등)은 거부한다.
-        # (스킴 검사를 안 하면 file:///etc/passwd 같은 주소로 서버 내부 파일을 읽는 SSRF 류 공격에 악용될 수 있다.)
+        # (스킴 검사를 안 하면 file:///... 같은 주소로 이 PC 의 내부 파일을 읽으려는 시도에 설정값이 악용될 수 있다.)
         if not url.lower().startswith(("http://", "https://")):
             raise ValueError("http/https URL 만 허용")
         # User-Agent: 요청자가 누구인지 서버에 알리는 헤더. 기본값(Python-urllib)은 일부 서버가 막아서 직접 지정한다.
@@ -175,7 +175,8 @@ def check_dns(hostname: str) -> list[Sample]:
         socket.getaddrinfo(hostname, None)
         latency = (time.perf_counter() - start) * 1000
         return [Sample(target, "up", 1.0), Sample(target, "latency_ms", round(latency, 2))]
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
+        # UnicodeError: 도메인 글자가 규칙에 맞지 않을 때(예: 한 단어가 63자 초과)도 "조회 실패"로 기록한다.
         return [Sample(target, "up", 0.0)]
 
 

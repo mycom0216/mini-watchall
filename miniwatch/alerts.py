@@ -4,8 +4,9 @@
 [입력] Rule 목록(config.json 의 rules), 주기마다 Sample 목록
 [출력] Event 목록(FIRING/RESOLVED). 저장·웹훅 전송은 이 파일의 evaluate 가 아니라 __main__.py 가 한다
 [연결되는 파일] collectors.py(Sample), __main__.py(호출·기록), tests/test_all.py(동작 검증)
-[임계치 값의 이유] config.example.json 의 rules 참고 — CPU 85%/메모리 90%/디스크 90%는 "장애 직전
-  여유"를 남기는 일반적 기준이며 고객 환경에 맞게 조정한다. for_count=3 은 일시 스파이크 제거용.
+[임계치 값에 대하여] config.example.json 의 rules 참고 — CPU 85%/메모리 90%/디스크 90% 는 표준 규격이 아니라
+  이 프로젝트가 "예시로 정한 값"이다(여유를 조금 남기고 알리려는 의도). 고객 환경에 맞게 조정해야 한다.
+  for_count=3 은 일시적인 스파이크 1~2번에는 알리지 않으려는 선택이다.
 
 용어 풀이
 ---------
@@ -124,6 +125,11 @@ class AlertEngine:
                             rule.name, s.target, "RESOLVED", "info",
                             f"{s.target} {rule.metric}={s.value:g} 정상 복구",
                         ))
+            # 연속 카운트 정리: 대상은 이번 주기에 확인됐는데 이 규칙의 지표만 없으면 "연속"이 끊긴 것이다.
+            # (이걸 안 하면 위반 2번 → 지표 소실 → 위반 1번이 '3번 연속'으로 잘못 합쳐져 FIRING 이 나올 수 있다.)
+            for key in [k for k, n in self._streak.items()
+                        if k[0] == rule.name and n and k not in seen and k[1] in batch_targets]:
+                self._streak[key] = 0
             # 지표 소실 처리: 대상이 다운되면 latency_ms 같은 지표는 더 이상 측정되지 않는다.
             # 이를 방치하면 느림(slow-response) 알림이 영원히 FIRING 으로 남는 "유령 알림"이 된다.
             # (대상 다운 자체는 up 규칙이 따로 알린다.) 대상은 이번 주기에 확인되었는데 지표만 없으면 해제한다.

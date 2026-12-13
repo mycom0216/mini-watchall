@@ -23,7 +23,9 @@ import platform  # OS 이름/버전/CPU 종류를 알려 주는 모듈(점검 �
 import socket  # 포트 bind 가능 여부 검사, 대상 서버 TCP 연결 시험에 사용
 import sys  # Python 버전(sys.version_info), 경로(sys.path), 종료(sys.exit) 사용
 
-# 최소값의 이유: 3.10(문법 str|None 사용) / 디스크 1GB(DB·로그 여유) / 메모리 256MB(수집+웹 서버 여유)
+# 최소값은 "보수적으로 정한 안내 값"이다. 실제 개발·테스트는 Python 3.14 에서만 했고, 3.10 은 확인하지 않았다.
+# (코드 문법은 3.8 이상 문법으로 파싱되지만, 그 버전들에서 실행 검증한 것은 아니다.)
+# 디스크 1GB(DB·로그 여유) / 메모리 256MB(수집+웹 서버 여유) 도 같은 성격의 예시 기준이다.
 # 최소 요구사항 (문서 docs/INSTALL.md 와 동일하게 유지할 것)
 MIN_PYTHON = (3, 10)  # 튜플끼리는 앞 숫자부터 비교된다: (3, 12, 1) >= (3, 10) 은 True
 MIN_FREE_DISK_GB = 1.0
