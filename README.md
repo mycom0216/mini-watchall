@@ -108,7 +108,8 @@ python -m miniwatch --config config.json
 ### 쿠버네티스 배포 (kind 클러스터 배포 확인 · 운영 클러스터는 미검증)
 
 > 이 PC 에는 `kubectl`·`kind`·Docker 가 없어 로컬에서는 못 돌렸습니다. 대신 **GitHub Actions 가 임시 kind 클러스터를 만들어 `kubectl apply -k k8s` 로 배포하고**, Pod 가 Ready(재시작 0회)가 되는지, `/healthz` 와 앱의 TCP·HTTP·DNS 자체 점검이 모두 up=1 인지, `k8s_diag.sh` 가 실행되는지 확인했습니다. 이 과정에서 `command` 누락으로 Pod 가 기동하지 못하는 **실제 오류를 찾아 고쳤습니다**(YAML 구조 테스트로는 잡히지 않던 오류).
-> **미검증:** NetworkPolicy 가 실제로 트래픽을 "차단"하는지(객체 생성만 확인), 운영용 클러스터(EKS/GKE 등)·Ingress·영구 저장소.
+> **NetworkPolicy 도 실제로 확인했습니다**: ① 같은 네임스페이스 Pod → 앱은 응답(허용) ② 다른 네임스페이스 Pod → 앱은 시간 초과(차단) ③ 앱 Pod 안에서 DNS 이름 해석은 되지만 API 서버 443 포트 접속은 시간 초과(egress 차단) ④ **정책을 지우면 ②③이 모두 열리고, 다시 적용하면 다시 막힘**(차단이 정책 때문임을 대조로 증명).
+> **미검증:** 운영용 클러스터(EKS/GKE 등)·Ingress·영구 저장소, kind 기본 네트워크 플러그인(kindnet) 외 CNI(Calico 등)에서의 정책 동작.
 
 ```powershell
 docker build -t mini-watchall:1.0 .              # 이미지 빌드
@@ -181,7 +182,7 @@ python -m unittest discover -s tests -t . -v
 | **서버** | CPU·메모리·디스크 지표 이해, 임계치 설계, 보관기간 정리 | `collectors.collect_server`, `storage.purge_older_than` |
 | **네트워크** | TCP 연결 성공/지연, HTTP 상태코드, DNS 시간, ping 대신 TCP 를 쓰는 이유, 방화벽 확인 절차 | `collectors.check_*`, INSTALL 방화벽 요령 |
 | **보안** | 최소 노출(로컬 바인딩), 입력 검증·인젝션·XSS·경로 조작 방어, 비밀값 분리 | `webapp.py`, `alerts.py`, `index.html` |
-| 쿠버네티스 | 배포 매니페스트(Deployment·Service·ConfigMap·NetworkPolicy)와 보안 설정, 장애 진단 스크립트를 작성하고 **CI 의 kind 클러스터에 실제 배포해 기동·헬스체크 확인**(NetworkPolicy 차단 효과·운영 클러스터는 미검증) | `k8s/`, `scripts/linux/k8s_diag.sh`, `tests/test_k8s.py` |
+| 쿠버네티스 | 배포 매니페스트(Deployment·Service·ConfigMap·NetworkPolicy)와 보안 설정, 장애 진단 스크립트를 작성하고 **CI 의 kind 클러스터에 실제 배포해 기동·헬스체크 확인**(NetworkPolicy 허용·차단 효과도 정책 제거 대조까지 확인, 운영 클러스터·다른 CNI 는 미검증) | `k8s/`, `scripts/linux/k8s_diag.sh`, `tests/test_k8s.py` |
 
 ### 7-3. 기타 요건
 - **고객·동료와 소통·협업**: 고객용 매뉴얼, 장애 보고 형식(RUNBOOK 공통 흐름). 단, 실제 협업 프로젝트 경험은 아님(개인 프로젝트).
@@ -210,7 +211,7 @@ python -m unittest discover -s tests -t . -v
 | tests (3.10~3.14) | 단위 테스트 20개를 Python 5개 버전에서 실행 |
 | bash | `shellcheck` 정적 분석 + `server_check.sh` 를 리눅스에서 실행(메모리·부하·DNS·열린/닫힌 포트) |
 | docker | 이미지 빌드 → 실행 → `/healthz` → UID 1000 확인 → `MINIWATCH_AUTH` 로 401/200 확인 |
-| kubernetes | kind 클러스터 생성 → `kubectl apply -k k8s` → Ready·헬스체크·자체 점검 up=1·보안 설정·재시작 0회 → `k8s_diag.sh` 실행 |
+| kubernetes | kind 클러스터 생성 → `kubectl apply -k k8s` → Ready·헬스체크·자체 점검 up=1·보안 설정·재시작 0회 → NetworkPolicy 허용/차단(정책 삭제 대조) → `k8s_diag.sh` 실행 |
 
 > CI 가 "통과"여도 **일회용 테스트 서버에서 확인된 것**일 뿐, 실제 고객 환경의 보장은 아닙니다.
 

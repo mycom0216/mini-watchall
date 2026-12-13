@@ -77,7 +77,7 @@ def analysis():
         {"title": "5. 범위 제외 및 한계", "blocks": [
             ("bul", [
                 "WatchAll 전체 제품군(APM·SIEM·CMP·ITSM·AIOps 등)은 구현하지 않았다. 이 프로젝트는 '수집·알림·시각화 핵심 흐름'을 이해했음을 보이는 학습용 구현이다.",
-                "개발 PC 에는 kubectl·kind·Docker 가 없어, 이미지 빌드·kind 배포·Bash 실행은 GitHub Actions 의 일회용 리눅스 서버에서 검증했다(Pod Ready·헬스체크·자체 점검 통과). 운영 클러스터, NetworkPolicy 의 실제 차단 효과, docker-compose.yml 실행은 검증하지 못했다.",
+                "개발 PC 에는 kubectl·kind·Docker 가 없어, 이미지 빌드·kind 배포·Bash 실행은 GitHub Actions 의 일회용 리눅스 서버에서 검증했다(Pod Ready·헬스체크·자체 점검 통과). NetworkPolicy 는 허용·차단(ingress·egress)을 정책 삭제 대조까지 확인했다. 운영 클러스터, kindnet 외 네트워크 플러그인, docker-compose.yml 실행은 검증하지 못했다.",
                 "Bash 점검 스크립트(scripts/linux)는 shellcheck 통과 및 GitHub Actions 의 Ubuntu 에서 실행 확인했다. 현장 서버에서 실행한 것은 아니다.",
                 "단일 서버·단일 프로세스 구조이며 기본은 인증 없는 로컬 전용(127.0.0.1)이다. 외부 공개용 Basic 인증은 선택 기능이고(MINIWATCH_AUTH), HTTPS·계정/권한 구분은 구현하지 않았다.",
                 "실제 고객망(방화벽·프록시·다중 서버) 검증은 하지 못했다. 장애 재현은 localhost 에서 수행했다.",
@@ -112,7 +112,7 @@ def spec():
         ["FR-10", "읽기 전용 API", "/healthz, /api/latest, /api/series, /api/alerts, /api/assets, /api/inspections 를 JSON 으로 제공한다(쓰기 기능 없음)", "상", DONE, "test_api_응답", "통합 대시보드"],
         ["FR-11", "장애 재현·대응 절차", "서비스 중단·응답 지연·CPU 과부하를 재현하는 도구와 원인 분석 절차서(RUNBOOK)를 제공한다", "상", DONE, "fault_inject.py 3종 재현 로그", "유지보수/장애 대응"],
         ["FR-12", "고객 교육 자료", "비전문가용 대시보드 사용 안내와 문의 시 전달 정보를 제공한다", "중", DONE, "문서 검토", "고객교육"],
-        ["FR-13", "쿠버네티스 배포 매니페스트", "Namespace·ConfigMap·Deployment·Service·NetworkPolicy 를 YAML 로 선언한다. 비 root·읽기 전용 파일시스템·권한 제거·probe(/healthz)·자원 제한을 포함한다", "중", DONE, "test_k8s.py(YAML 구조·보안 설정 검사) + CI: kind 클러스터 배포·Ready·헬스체크 확인. 운영 클러스터는 미검증", "컨테이너·클라우드 관리"],
+        ["FR-13", "쿠버네티스 배포 매니페스트", "Namespace·ConfigMap·Deployment·Service·NetworkPolicy 를 YAML 로 선언한다. 비 root·읽기 전용 파일시스템·권한 제거·probe(/healthz)·자원 제한을 포함한다", "중", DONE, "test_k8s.py(YAML 구조·보안 설정 검사) + CI: kind 클러스터 배포·Ready·헬스체크·NetworkPolicy 허용/차단(정책 삭제 대조) 확인. 운영 클러스터·다른 CNI 는 미검증", "컨테이너·클라우드 관리"],
         ["FR-14", "리눅스 서버 점검(Bash)", "server_check.sh 로 부하·메모리·디스크·TCP·DNS·설정 파일 권한·root 실행 여부를 점검하고, k8s_diag.sh 로 쿠버네티스 장애 정보를 수집한다", "중", DONE, "bash -n 문법 검사 테스트 + CI: shellcheck, Ubuntu 에서 server_check.sh 실행, kind 클러스터에서 k8s_diag.sh 실행. 현장 서버는 미실행", "서버 관리·예방점검"],
     ]
     nfr = [
@@ -342,7 +342,7 @@ def portfolio():
                 ["서버", "CPU·메모리·디스크 지표·임계치·보관 정책, 리눅스 Bash 점검 스크립트", "구현(Bash 는 리눅스 서버 미실행)"],
                 ["네트워크", "TCP 연결·지연, HTTP 상태, DNS, 방화벽 확인 절차", "구현"],
                 ["보안", "로컬 바인딩, 입력 검증, 인젝션·XSS·경로 조작 방어, 비밀값 분리", "기초 수준 구현"],
-                ["쿠버네티스", "Deployment·Service·ConfigMap·NetworkPolicy 매니페스트, 비 root·읽기 전용 파일시스템 등 보안 설정, 장애 진단 스크립트 작성", "kind 클러스터 배포·기동 확인(CI), 운영 클러스터 미검증"],
+                ["쿠버네티스", "Deployment·Service·ConfigMap·NetworkPolicy 매니페스트, 비 root·읽기 전용 파일시스템 등 보안 설정, 장애 진단 스크립트 작성", "kind 배포·기동·NetworkPolicy 차단 확인(CI), 운영 클러스터 미검증"],
             ], [20, 56, 24]),
         ]},
         {"title": "7. AI 활용 방식 (정직하게)", "blocks": [
