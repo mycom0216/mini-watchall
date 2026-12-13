@@ -122,6 +122,51 @@ jobs:
           kubectl -n miniwatch get pod -l app=miniwatch -o jsonpath='{.items[0].spec.containers[0].securityContext}'; echo
           kubectl -n miniwatch get pod -l app=miniwatch -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' | tee restarts.txt; echo
           test "$(cat restarts.txt)" = "0"
+      - name: NetworkPolicy 차단 효과 (허용·차단·정책 제거 대조)
+        run: |
+          # 이미 kind 노드에 적재된 앱 이미지(python 포함)를 "테스트 클라이언트"로 재사용한다(외부 이미지 다운로드 없음).
+          URL=http://miniwatch.miniwatch.svc.cluster.local:8000/healthz
+          http_probe() {   # $1=테스트 Pod 를 띄울 네임스페이스. REACHED(응답 받음) / BLOCKED(시간 초과 등) 한 단어를 출력
+            kubectl run "probe-$RANDOM" -n "$1" --rm -i --restart=Never --quiet \
+              --image=mini-watchall:1.0 --image-pull-policy=Never --command -- \
+              python -c "import urllib.request
+          try:
+              urllib.request.urlopen('$URL', timeout=4); print('REACHED')
+          except Exception as e:
+              print('BLOCKED', type(e).__name__)" 2>/dev/null | grep -E "REACHED|BLOCKED"
+          }
+          egress_probe() {   # 앱 Pod "안에서" 53 이외 포트(API 서버 443)로 나가 보고, DNS 이름 해석은 되는지도 본다
+            kubectl -n miniwatch exec deploy/miniwatch -- python -c "import socket
+          socket.getaddrinfo('kubernetes.default.svc.cluster.local', 443); print('DNS_OK')
+          try:
+              socket.create_connection(('kubernetes.default.svc.cluster.local', 443), timeout=4); print('EGRESS_REACHED')
+          except Exception as e:
+              print('EGRESS_BLOCKED', type(e).__name__)"
+          }
+          kubectl create namespace other >/dev/null
+
+          echo "=== 정책 적용 상태 ==="
+          kubectl -n miniwatch get networkpolicy miniwatch-restrict
+          echo "[같은 네임스페이스 → 앱] $(http_probe miniwatch)   (REACHED 여야 함: ingress 허용)"
+          echo "[다른 네임스페이스 → 앱] $(http_probe other)   (BLOCKED 여야 함: ingress 차단)"
+          echo "[앱 → 외부 443 포트]"; egress_probe | tee egress_on.txt   # DNS_OK + EGRESS_BLOCKED 여야 함
+          test "$(http_probe miniwatch)" = "REACHED"
+          http_probe other | grep -q BLOCKED
+          grep -q DNS_OK egress_on.txt && grep -q EGRESS_BLOCKED egress_on.txt
+
+          echo "=== 대조군: 정책을 지우면 같은 시험이 모두 열려야 한다(차단이 정책 때문임을 증명) ==="
+          kubectl delete -f k8s/40-networkpolicy.yaml
+          sleep 8
+          echo "[다른 네임스페이스 → 앱] $(http_probe other)   (REACHED 여야 함)"
+          echo "[앱 → 외부 443 포트]"; egress_probe | tee egress_off.txt
+          http_probe other | grep -q REACHED
+          grep -q EGRESS_REACHED egress_off.txt
+
+          echo "=== 정책 복구 후 다시 차단되는지 ==="
+          kubectl apply -f k8s/40-networkpolicy.yaml
+          sleep 8
+          echo "[다른 네임스페이스 → 앱] $(http_probe other)   (BLOCKED)"
+          http_probe other | grep -q BLOCKED
       - name: k8s_diag.sh 를 실제 클러스터에서 실행
         run: bash scripts/linux/k8s_diag.sh miniwatch
       - name: 실패 시 진단 정보
