@@ -76,6 +76,10 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(c["livenessProbe"]["httpGet"]["path"], "/healthz")
         self.assertIn("limits", c["resources"])
         self.assertEqual(dep["spec"]["replicas"], 1)                            # SQLite 단일 쓰기 구조
+        # args 는 Dockerfile CMD 를 통째로 대체하므로, 실행 파일은 command 로 따로 지정돼 있어야 한다.
+        # (원격 CI 의 kind 클러스터에서 command 없이 args 만 있어 StartError 가 난 적이 있어 추가한 회귀 테스트)
+        self.assertEqual(c["command"], ["python", "-m", "miniwatch"])
+        self.assertTrue(all(a.startswith("--") for a in c["args"]))
         # Dockerfile 의 사용자 번호와 매니페스트의 runAsUser 가 같아야 파일 권한 문제가 없다.
         with open(os.path.join(ROOT, "Dockerfile"), encoding="utf-8") as f:
             self.assertIn("-u %d" % pod["securityContext"]["runAsUser"], f.read())

@@ -49,10 +49,10 @@ jobs:
           bash scripts/linux/server_check.sh -p 127.0.0.1:8123 -p 127.0.0.1:59999 -d localhost -c config.example.json | tee out.txt
           echo "종료코드=$?" | tee -a out.txt
           set -e
-          # 기대: 열린 포트 PASS, 닫힌 포트 FAIL, 따라서 종료코드 1
+          # 기대: 열린 포트 PASS, 닫힌 포트 WARN(스크립트 설계: 연결 실패는 경고), FAIL 이 없으므로 종료코드 0
           grep -E "PASS.*8123" out.txt
-          grep -E "FAIL.*59999" out.txt
-          grep -q "종료코드=1" out.txt
+          grep -E "WARN.*59999" out.txt
+          grep -q "종료코드=0" out.txt
           # 리눅스에서는 메모리(/proc/meminfo)·부하(/proc/loadavg)·DNS(getent)를 점검해야 한다 → "못함" 이 나오면 실패
           ! grep -E "점검하지 못함" out.txt
 
