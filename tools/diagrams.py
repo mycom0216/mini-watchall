@@ -53,8 +53,10 @@ def _canvas(w: float, h: float):
     반환: (fig, ax). fig = 그림 전체(저장 단위), ax = 그 안의 좌표 영역(도형을 올리는 곳).
     함수 이름이 _ 로 시작하는 것은 "이 파일 안에서만 쓰는 도우미 함수"라는 파이썬 관례다.
     """
-    # figsize 는 인치 단위. 좌표 w,h 를 10 으로 나눈 크기로 잡고, dpi=150(인치당 150픽셀)으로 선명하게 저장한다.
-    fig, ax = plt.subplots(figsize=(w / 10, h / 10), dpi=150)
+    # figsize 는 인치 단위. 좌표 w,h 를 14 로 나눈 크기로 잡고, dpi=200(인치당 200픽셀)으로 선명하게 저장한다.
+    # 좌표 14 칸 = 1 인치. 도화지를 작게 잡을수록 같은 글자 크기(pt)가 그림 안에서 "상대적으로 크게" 보인다.
+    # (처음에는 10칸=1인치였는데, 문서에 넣으려고 줄이면 글자가 너무 작아 읽을 수 없어서 PowerPoint 에서 확인 후 바꿨다.)
+    fig, ax = plt.subplots(figsize=(w / 14, h / 14), dpi=200)
     ax.set_xlim(0, w)  # 가로 좌표 범위
     ax.set_ylim(0, h)  # 세로 좌표 범위
     ax.axis("off")     # 눈금과 테두리 숨김(순서도에는 필요 없다)
@@ -136,11 +138,12 @@ def arch(outdir):
     _arrow(ax, (25, 80), (25, 71))
     _arrow(ax, (25, 53), (25, 40))
     _arrow(ax, (47, 62), (62, 62), "저장")
-    _arrow(ax, (47, 33), (62, 33), "이벤트")
+    _arrow(ax, (47, 33), (62, 33), "알림")
     _arrow(ax, (110, 62), (80 + 18, 62))  # DB 오른쪽 가장자리(80+18)로 향하는 화살표: 웹 서버가 DB 를 "읽는다"
     _arrow(ax, (128, 53), (128, 40), "JSON")
     _arrow(ax, (128, 83), (47, 66), "측정", rad=0.18)  # 점검 대상 → 수집 스레드. 가운데 상자를 피하도록 살짝 휘게(rad) 그림
-    _arrow(ax, (80, 17), (80, 53))
+    # precheck → SQLite: 웹훅 상자(x 62~98)를 관통하지 않도록, 웹훅 상자와 브라우저 상자(x 109~) 사이의 빈 틈(x=106)을 타고 올라간다.
+    _poly(ax, [(102, 12), (106, 12), (106, 56), (98, 56)])
     return _save(fig, outdir, "arch.png")
 
 
@@ -169,7 +172,8 @@ def flow_main(outdir):
     _arrow(ax, (88, 62), (100, 49), "예")
     _arrow(ax, (60, 55), (60, 31), "아니오")
     _arrow(ax, (100, 39), (80, 28), rad=-0.2)
-    _arrow(ax, (60, 21), (60, 13), "종료 신호")
+    _arrow(ax, (60, 21), (60, 13))
+    ax.text(63, 16.5, "종료 신호", fontsize=8, color="#b91c1c", fontweight="bold")   # 상자 가장자리와 겹치지 않게 화살표 오른쪽에 직접 쓴다
     # 왼쪽으로 돌아 올라가는 꺾인 화살표 = "다음 주기": 대기가 끝나면 다시 '점검 수행' 단계로 되돌아간다(반복문 표현).
     _poly(ax, [(32, 26), (14, 26), (14, 138), (32, 138)], "다음 주기", label_at=1)
     return _save(fig, outdir, "flow_main.png")
@@ -220,9 +224,10 @@ def flow_support(outdir):
         _box(ax, x, 80, 28, 22, t, "proc", 8)
     for a, b in zip(xs, xs[1:]):  # xs[1:] = 첫 원소를 뺀 목록 → (1번,2번), (2번,3번)... 이웃한 상자끼리 화살표로 잇는다
         _arrow(ax, (a + 14, 80), (b - 14, 80))  # 14 = 상자 너비(28)의 절반: 오른쪽 가장자리 → 다음 상자 왼쪽 가장자리
-    _box(ax, 85, 40, 60, 14, "장애 발생?  → 대시보드 알림 확인 → 지표 대조\n→ 원인 범위 좁힘 → 조치 → RESOLVED 확인", "dec", 8)
-    _arrow(ax, (119, 69), (100, 47))
-    _arrow(ax, (85, 33), (85, 18), "기록·보고")
+    # 마름모는 가장자리 쪽 폭이 좁아 글이 삐져나오기 쉽다 → 마름모를 크게(96×26) 하고 글을 3줄로 짧게 나눠 안에 들어가게 한다.
+    _box(ax, 85, 38, 96, 26, "장애 발생?\n→ 대시보드 알림 확인 → 지표 대조\n→ 원인 범위 좁힘 → 조치 → RESOLVED 확인", "dec", 8)
+    _arrow(ax, (119, 69), (104, 46))   # ④ 유지보수 상자에서 마름모 오른쪽 위 가장자리로
+    _arrow(ax, (85, 25), (85, 15), "기록·보고")
     _box(ax, 85, 10, 40, 9, "고객 보고 · 재발 방지", "term", 8)
     return _save(fig, outdir, "flow_support.png")
 
@@ -271,8 +276,9 @@ def erd(outdir):
     _poly(ax, [(26, 72), (26, 27), (62, 27)])  # assets 아래로 내려와 alerts 로 꺾여 들어가는 선(metrics 표를 피해 돌아간다)
     ax.text(28, 68, "1", fontsize=9, fontweight="bold")
     ax.text(55, 29, "N", fontsize=9, fontweight="bold")
-    ax.text(4, 14, "* FK* = 논리적 외래키 (SQLite FOREIGN KEY 제약은 걸지 않음: 대상이 삭제·변경돼도\n  과거 측정·알림 이력을 보존하기 위함). inspections 는 다른 테이블과 독립.",
-            fontsize=8, color="#475569", va="top")
+    # 각주는 alerts 표(x 62 이상)와 겹치지 않도록 왼쪽 영역(x 4~58)에 맞게 짧은 줄로 나눠 쓴다.
+    ax.text(4, 22, "* FK* = 논리적 외래키\n  (SQLite FOREIGN KEY 제약은 걸지 않음:\n  대상이 삭제·변경돼도 과거 측정·알림\n  이력을 보존하기 위함)\n* inspections 는 다른 테이블과 독립.",
+            fontsize=8, color="#475569", va="top", linespacing=1.4)
     return _save(fig, outdir, "erd.png")
 
 

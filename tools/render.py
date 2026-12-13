@@ -24,7 +24,7 @@ doc = {"file": "파일이름(확장자 제외)", "title": "문서 제목", "subt
               story 목록에 담아 두면, 알아서 쪽을 나눠 배치해 준다.
 - python-pptx : 파이썬으로 PowerPoint(.pptx) 를 만드는 라이브러리. 슬라이드마다 도형·글상자·표를 좌표로 직접 배치한다.
 - 이 파일의 길이·크기 숫자(예: 13, 15, 38)는 "슬라이드에 글이 넘치지 않도록" 눈대중으로 정한 값이다.
-  PowerPoint 로 열어 확인하지 못했으므로(이 PC 에 뷰어 없음) 실제 화면에서는 조정이 필요할 수 있다.
+  실제 PowerPoint 로 슬라이드를 이미지로 내보내 눈으로 확인하고 정한 값이다(처음 값은 너무 보수적이라 슬라이드가 많이 비었다).
 """
 # 타입 힌트를 문자열처럼 미뤄 해석(예: dict, str 같은 표기를 안전하게 쓰기 위함).
 from __future__ import annotations
@@ -42,7 +42,7 @@ from reportlab.lib.styles import ParagraphStyle  # 글자 모양(글꼴·크기�
 from reportlab.lib.units import mm  # 밀리미터 단위(숫자 * mm 로 길이를 쓴다)
 from reportlab.pdfbase import pdfmetrics  # PDF 글꼴 등록 도구
 from reportlab.pdfbase.ttfonts import TTFont  # TTF 글꼴 파일을 PDF 에 쓸 수 있게 불러오는 클래스
-from reportlab.platypus import (Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+from reportlab.platypus import (CondPageBreak, Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
                                 KeepTogether)  # platypus = reportlab 의 "조각 쌓기" 방식 조판 모듈
 from reportlab.platypus.tableofcontents import TableOfContents  # 목차 자동 생성기
 
@@ -126,6 +126,16 @@ def render_pdf(doc: dict, path: str, images: dict) -> None:
 
     avail_w = A4[0] - 36 * mm   # 본문 가로 사용 가능 폭 = 용지 폭 - (좌우 여백 18mm × 2)
     for sec in doc["sections"]:
+        # 제목만 쪽 맨 아래에 홀로 남지 않게, 제목 "앞에서" 남은 공간을 확인한다(실제 PDF 에서 그런 쪽이 나와 추가했다).
+        # 절의 첫 블록이 그림이면 그림 높이만큼, 아니면 약 35mm(제목 + 본문 몇 줄) 이상 남아 있어야 같은 쪽에 둔다.
+        first = sec["blocks"][0] if sec["blocks"] else None
+        if first and first[0] == "img":
+            from PIL import Image as _PIL   # 그림의 축소 후 높이를 미리 계산하려고 Pillow 로 크기를 읽는다
+            _w, _h = _PIL.open(images[first[1]]).size
+            need = _h * min(avail_w / _w, (A4[1] - 70 * mm) / _h) + 80   # 그림 + 제목 + 설명 글 여유(포인트 단위)
+        else:
+            need = 35 * mm
+        story.append(CondPageBreak(need))
         story.append(Paragraph(_esc(sec["title"]), st["H1"]))   # 절 제목(목차에 잡힌다)
         for blk in sec["blocks"]:
             kind = blk[0]   # 블록 종류: p / bul / tbl / img (파일 맨 위 설명 참고)
@@ -153,6 +163,9 @@ def render_pdf(doc: dict, path: str, images: dict) -> None:
                 w, h = PILImage.open(images[blk[1]]).size
                 max_h = A4[1] - 70 * mm   # 쪽 높이에서 여백·설명 자리를 뺀 최대 높이
                 scale = min(avail_w / w, max_h / h)   # 가로·세로 모두 쪽에 들어가도록 "더 작은 쪽 비율"로 축소(비율 유지)
+                # CondPageBreak(높이): 남은 공간이 그림+설명 높이보다 작으면 "미리" 쪽을 넘긴다. 이렇게 하지 않으면 절 제목만 쪽 맨 아래에
+                # 남고 그림은 다음 쪽으로 가 버린다(keepWithNext 는 뒤에 KeepTogether 가 오면 묶이지 않음을 실제 PDF 로 확인했다).
+                story.append(CondPageBreak(h * scale + 40))
                 # KeepTogether = 그림과 설명 글이 쪽이 갈려 따로 놀지 않게 한 묶음으로 둔다
                 story.append(KeepTogether([Image(images[blk[1]], w * scale, h * scale),
                                            Paragraph(_esc(blk[2]), st["cap"])]))
@@ -263,7 +276,7 @@ def render_pptx(doc: dict, path: str, images: dict) -> None:
                     b = blocks[i]
                     new = [("p", b[1])] if b[0] == "p" else [("b", x) for x in b[1]]   # 문단은 1개, 목록은 항목마다 1개로 펼친다
                     cost = sum(len(t) // 38 + 1 for _, t in new)   # "줄 수 비용" 어림: 한 줄에 약 38자(글자 크기 17~18pt 기준 눈대중)
-                    if items and total + cost > 13:   # 한 슬라이드에 13줄 넘으면 여기서 끊고 새 슬라이드로(첫 항목은 항상 넣는다)
+                    if items and total + cost > 18:   # 한 슬라이드에 18줄 넘으면 여기서 끊고 새 슬라이드로(첫 항목은 항상 넣는다)
                         break
                     items += new
                     total += cost
@@ -285,7 +298,7 @@ def render_pptx(doc: dict, path: str, images: dict) -> None:
                 chunks, cur, used = [], [], 0   # chunks = 슬라이드 한 장에 들어갈 행 묶음들, cur = 지금 모으는 묶음, used = 쓴 줄 수
                 for r in rows:
                     ln = max(_lines(c, col_w[j], size) for j, c in enumerate(r))   # 한 행의 높이 = 그 행에서 가장 많이 줄바꿈되는 칸의 줄 수
-                    if cur and used + ln > 15:   # 15줄을 넘기면 지금 묶음을 마감하고 새 묶음 시작
+                    if cur and used + ln > 22:   # 22줄을 넘기면 지금 묶음을 마감하고 새 묶음 시작
                         chunks.append(cur)
                         cur, used = [], 0
                     cur.append(r)

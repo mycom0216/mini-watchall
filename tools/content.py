@@ -302,7 +302,7 @@ def portfolio():
             ("tbl", ["항목", "내용"], [
                 ["유형 / 인원", "개인 프로젝트 / 1인"],
                 ["기술", "Python 3.14, Bash, SQL(SQLite), HTML/JavaScript, YAML(쿠버네티스), psutil, unittest, Dockerfile"],
-                ["규모", "코드(주석 포함, Python·HTML/JS·Bash·YAML) 약 2,100줄 + 자동 테스트 19개 + 제출 문서 10종(PDF·PPTX)"],
+                ["규모", "앱·스크립트·배포 파일(주석 포함, Python·HTML/JS·Bash·YAML·Dockerfile) 약 1,750줄 + 자동 테스트 19개(약 430줄) + 제출 문서 10종(PDF·PPTX)"],
                 ["실행", "pip install -r requirements.txt → python -m miniwatch --config config.json"],
             ], [20, 80]),
         ]},
