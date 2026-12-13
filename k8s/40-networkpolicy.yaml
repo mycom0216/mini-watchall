@@ -1,0 +1,27 @@
+# NetworkPolicy = Pod 가 누구와 통신해도 되는지 정하는 "방화벽 규칙"(보안). 이 규칙은 CNI(네트워크 플러그인)가
+# NetworkPolicy 를 지원할 때만 실제로 적용된다(지원하지 않으면 선언만 있고 동작하지 않는다).
+#
+# 정책 내용:
+#  - 들어오는 통신(ingress): 같은 네임스페이스의 Pod 에서 8000 포트로만 허용.
+#    (port-forward 는 이 정책의 영향을 받지 않는 것이 일반적이지만, 환경에 따라 다를 수 있어 확인하지 못했다.)
+#  - 나가는 통신(egress): DNS(53)만 허용. 따라서 이 정책을 켜면 외부 웹훅(Slack 등) 전송은 막힌다.
+#    웹훅을 쓰려면 해당 목적지로 나가는 egress 규칙을 추가해야 한다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: miniwatch-restrict
+  namespace: miniwatch
+spec:
+  podSelector:
+    matchLabels:
+      app: miniwatch              # 이 정책을 적용할 대상 Pod
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}         # 같은 네임스페이스의 모든 Pod ({} = 조건 없음)
+      ports:
+        - { protocol: TCP, port: 8000 }
+  egress:
+    - ports:                      # 목적지 제한 없이 53 포트(DNS)만 허용
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

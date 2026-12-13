@@ -1,0 +1,16 @@
+# Service = Pod 들 앞에 놓는 "고정 접속 주소". Pod 는 재시작하면 IP 가 바뀌므로, 라벨로 Pod 를 찾아 항상 같은 이름으로 연결해 준다.
+# type: ClusterIP = 클러스터 "내부"에서만 접근 가능(기본값). 이 대시보드는 인증이 없으므로 외부에 직접 노출하지 않는다.
+# 내 PC 에서 보려면:  kubectl -n miniwatch port-forward svc/miniwatch 8000:8000  →  http://127.0.0.1:8000
+apiVersion: v1
+kind: Service
+metadata:
+  name: miniwatch
+  namespace: miniwatch
+spec:
+  type: ClusterIP
+  selector:
+    app: miniwatch        # 이 라벨의 Pod 로 전달
+  ports:
+    - name: http
+      port: 8000          # Service 가 받는 포트
+      targetPort: http    # Pod 의 이름 붙은 포트(deployment 의 ports.name: http = 8000)

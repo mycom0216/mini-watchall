@@ -14,8 +14,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY miniwatch ./miniwatch
 # 보안: root 가 아닌 일반 사용자로 실행
 # (root 로 실행하면 프로그램이 뚫렸을 때 컨테이너 안에서 모든 권한을 갖게 된다 → 최소 권한 원칙)
+# -u 1000: 사용자 번호(UID)를 1000 으로 고정 → k8s/20-deployment.yaml 의 runAsUser: 1000 과 일치시키기 위함.
 # /data = 설정 파일 마운트 위치, /db = DB 저장 위치. chown 으로 일반 사용자(app)가 쓸 수 있게 소유권을 넘긴다.
-RUN useradd -m app && mkdir /data /db && chown app /data /db
+RUN useradd -m -u 1000 app && mkdir /data /db && chown app /data /db
 # 이 줄부터의 명령(및 컨테이너 실행)은 app 사용자 권한으로 수행된다.
 USER app
 # 컨테이너 안에서는 0.0.0.0 으로 열고, 외부 노출은 compose 의 포트 매핑(127.0.0.1)에서 제한한다.

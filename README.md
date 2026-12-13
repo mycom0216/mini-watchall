@@ -56,13 +56,23 @@
 | `scripts/precheck.py` | 설치 전 고객 환경 사전 점검(Python·OS·메모리·디스크·포트·대상 도달) |
 | `scripts/demo_service.py` | 장애 재현용 가짜 서비스(중단/복구 반복) |
 | `scripts/fault_inject.py` | 장애 주입(CPU 부하 / 응답 지연 / 서비스 중단) |
-| `tests/test_all.py` | 자동 테스트 15개 |
+| `scripts/linux/server_check.sh` | **Bash** 리눅스 서버 점검(부하·메모리·디스크·TCP·DNS·설정파일 권한·root 실행 여부) |
+| `scripts/linux/k8s_diag.sh` | **Bash + kubectl** 쿠버네티스 장애 진단 수집(읽기 전용) |
+| `k8s/*.yaml` | **YAML** 쿠버네티스 배포 매니페스트(미배포 검증) |
+| `tests/test_all.py`, `tests/test_k8s.py` | 자동 테스트 19개 (K8s·셸은 구조/문법만 검사) |
 
 ## 3. 실행 방법 (Windows, Docker 불필요)
 
 필요: Python 3.10+ 권장 (**실제로 개발·테스트한 버전은 3.14 / Windows 11 뿐**, 다른 버전은 미검증)
 
-> 개발 언어 안내: 와치텍 채용 안내문에는 요구하는 프로그래밍 언어가 적혀 있지 않습니다(요구 분야: 네트워크·서버·쿠버네티스·보안). Python 은 지원자가 점검 도구를 만들기 쉬워 고른 것이며, 회사의 내부 기술 스택은 확인하지 못했습니다.
+> **사용 언어와 이유** (와치텍 채용 안내문에는 프로그래밍 언어 요구가 없고, 요구 분야는 네트워크·서버·쿠버네티스·보안입니다. 회사의 내부 기술 스택은 확인하지 못했습니다.)
+>
+> | 요구 분야 | 사용한 언어 | 어디에 |
+> |---|---|---|
+> | 서버·네트워크 | Python, **Bash** | 수집기·알림·대시보드 서버 / 리눅스 서버 점검 스크립트 |
+> | 쿠버네티스 | **YAML**(+ Dockerfile) | `k8s/` 매니페스트 |
+> | 보안 | 위 코드 전반 | 비 root 실행, 읽기 전용 파일시스템, 입력 검증, NetworkPolicy, Secret 분리 |
+> | 데이터 | SQL | SQLite 스키마·조회 |
 
 ```powershell
 pip install -r requirements.txt
@@ -92,6 +102,27 @@ python -m miniwatch --config config.json
 
 **Docker(선택)**: `docker compose up --build`. ⚠ 이 PC 에는 Docker 가 설치되어 있지 않아 **Dockerfile/compose 는 작성만 했고 빌드·실행 검증은 하지 못했습니다(미검증).** 문법·경로는 직접 읽어 점검했지만 실제 동작은 보장하지 않습니다. 컨테이너 안에서는 호스트가 아닌 컨테이너 자원이 측정됩니다.
 
+
+### 쿠버네티스 배포 (매니페스트 작성 완료 · **실제 클러스터 배포는 미검증**)
+
+> ⚠ 이 PC 에는 `kubectl`·`kind`·Docker 가 없어 **클러스터에 배포해 보지 못했습니다.** 검증한 것은 (1) YAML 문법과 자원 간 이름·라벨 일치, 보안 설정 누락 여부(`tests/test_k8s.py`)뿐입니다. 이미지 빌드, Pod 기동, probe 동작, NetworkPolicy 적용은 확인하지 않았습니다.
+
+```powershell
+docker build -t mini-watchall:1.0 .              # 이미지 빌드(미검증)
+kind load docker-image mini-watchall:1.0         # kind 클러스터에 이미지 넣기(kind 사용 시)
+kubectl apply -k k8s/                            # 네임스페이스·ConfigMap·Deployment·Service·NetworkPolicy 한 번에 적용
+kubectl -n miniwatch port-forward svc/miniwatch 8000:8000   # → http://127.0.0.1:8000
+bash scripts/linux/k8s_diag.sh                   # 장애 시 상태·이벤트·로그 한 번에 수집
+```
+
+| 파일 | 내용 |
+|---|---|
+| `k8s/10-configmap.yaml` | 점검 설정(클러스터 DNS 점검 포함), 비밀값 없음 |
+| `k8s/20-deployment.yaml` | 비 root·읽기 전용 파일시스템·권한 제거·probe(`/healthz`)·자원 제한, replicas 1(SQLite 단일 쓰기) |
+| `k8s/30-service.yaml` | ClusterIP(외부 비노출, port-forward 로 접속) |
+| `k8s/40-networkpolicy.yaml` | 같은 네임스페이스에서 8000 만 허용, 나가는 통신은 DNS 만(웹훅 사용 시 규칙 추가 필요) |
+| `k8s/secret.example.yaml` | 웹훅 Secret **예시**(자리표시자, 실제 값은 명령으로 생성) |
+
 ## 4. 검증 방법
 
 ```powershell
@@ -103,7 +134,7 @@ python -m unittest discover -s tests -t . -v
 - 통합: 포트 닫힘 2회 → FIRING → 포트 열림 → RESOLVED
 - 웹 API: 응답 JSON, 필수 파라미터 누락 400, 경로 조작 404
 
-결과: 15개 테스트 모두 통과. 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
+결과: 19개 테스트 모두 통과(쿠버네티스 테스트는 YAML 구조 검사이며 PyYAML 이 없으면 건너뜁니다: `pip install pyyaml`). 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
 
 ## 5. 핵심 설계 이유 (면접 대비)
 
@@ -147,7 +178,7 @@ python -m unittest discover -s tests -t . -v
 | **서버** | CPU·메모리·디스크 지표 이해, 임계치 설계, 보관기간 정리 | `collectors.collect_server`, `storage.purge_older_than` |
 | **네트워크** | TCP 연결 성공/지연, HTTP 상태코드, DNS 시간, ping 대신 TCP 를 쓰는 이유, 방화벽 확인 절차 | `collectors.check_*`, INSTALL 방화벽 요령 |
 | **보안** | 최소 노출(로컬 바인딩), 입력 검증·인젝션·XSS·경로 조작 방어, 비밀값 분리 | `webapp.py`, `alerts.py`, `index.html` |
-| 쿠버네티스 | **다루지 않음**(Docker/kind 미설치). 입사 후 학습 대상 | — |
+| 쿠버네티스 | 배포 매니페스트(Deployment·Service·ConfigMap·NetworkPolicy)와 보안 설정, 장애 진단 스크립트를 **작성**함. **실제 클러스터 배포·동작은 미검증**(kubectl/kind 없음) | `k8s/`, `scripts/linux/k8s_diag.sh`, `tests/test_k8s.py` |
 
 ### 7-3. 기타 요건
 - **고객·동료와 소통·협업**: 고객용 매뉴얼, 장애 보고 형식(RUNBOOK 공통 흐름). 단, 실제 협업 프로젝트 경험은 아님(개인 프로젝트).
@@ -158,7 +189,7 @@ python -m unittest discover -s tests -t . -v
 공고의 "AI를 활용한 기술 이슈 해결"에 맞춰, 이 프로젝트에서 AI(Claude Code)를 어떻게 썼는지 밝힙니다.
 
 - **사용한 부분**: 회사·공고 조사, 구조 설계 초안, 코드·테스트·문서의 초안 작성, 테스트 실패/경고 원인 분석(unittest 탐색 오류, `HTTPError` ResourceWarning 등), 장애 재현 후 로그 해석 보조.
-- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 15개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
+- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 19개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
 - **원칙**: AI 출력은 그대로 믿지 않고 실행 결과로 검증, 비밀값·개인정보는 AI 입력과 코드에 넣지 않음, 설명할 수 없는 코드는 쓰지 않음.
 - **면접 대비**: 위 코드의 동작 원리(상태 기계, TCP connect, no-data 처리 등)는 본인이 직접 설명할 수 있어야 합니다. 코드를 읽으며 `for_count` 를 바꿔 실험해 보세요.
 
@@ -170,7 +201,7 @@ python -m unittest discover -s tests -t . -v
 ## 8. 한계
 - 단일 호스트·단일 프로세스 구조(고가용성/다중 서버 수집 없음), 대시보드 인증 없음(로컬 전용 전제).
 - 시계열 저장은 SQLite 라 대규모에는 부적합.
-- Docker 는 파일만 작성(미검증), 쿠버네티스는 미구현.
+- Docker·쿠버네티스는 파일만 작성했고 실제 빌드·배포는 하지 못했습니다(미검증). 리눅스 Bash 스크립트도 실제 리눅스 서버가 아니라 Windows 의 Git Bash 에서 일부만 실행해 봤습니다.
 - 장애 재현은 localhost 환경 기준이며, 실제 고객망(방화벽·프록시·다중 서버)에서의 검증은 하지 못했습니다.
 
 ## 9. 제출용 문서(PDF·PPTX) 다시 만들기

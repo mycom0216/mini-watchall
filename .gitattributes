@@ -1,0 +1,4 @@
+# 셸 스크립트·YAML 은 항상 LF 줄바꿈으로 저장/체크아웃한다(윈도우의 CRLF 가 섞이면 리눅스에서 "bad interpreter" 오류가 난다)
+*.sh text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
