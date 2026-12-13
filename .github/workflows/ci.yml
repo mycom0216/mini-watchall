@@ -74,6 +74,16 @@ jobs:
           sleep 12
           curl -fs localhost:8000/api/latest | head -c 300; echo
           docker logs mw | tail -5
+      - name: 대시보드 Basic 인증(MINIWATCH_AUTH) 확인
+        run: |
+          docker rm -f mw
+          docker run -d --name mw -p 8000:8000 -e MINIWATCH_AUTH='admin:ci-test-only' -v "$PWD/config.example.json:/data/config.json:ro" mini-watchall:1.0
+          for i in $(seq 1 20); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          echo "인증 없음 → $(curl -s -o /dev/null -w '%{http_code}' localhost:8000/api/latest) (401 이어야 한다)"
+          echo "틀린 비밀번호 → $(curl -s -o /dev/null -w '%{http_code}' -u admin:wrong localhost:8000/api/latest) (401)"
+          echo "정답 → $(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-test-only localhost:8000/api/latest) (200)"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/api/latest)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:ci-test-only localhost:8000/api/latest)" = "200"
 
   # ---------------------------------------------------------------------------
   # ④ 쿠버네티스: kind(Docker 안에 만드는 실제 클러스터)에 매니페스트를 배포하고 동작 확인

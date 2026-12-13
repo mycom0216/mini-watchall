@@ -1,7 +1,7 @@
 """실행 진입점.  python -m miniwatch --config config.json
 
 [이 파일이 하는 일] 설정을 읽고, 수집 스레드와 웹 서버를 함께 띄운다. Ctrl+C 로 종료한다.
-[입력] 명령행 옵션(--config/--db/--host/--port), 환경변수 MINIWATCH_WEBHOOK_URL(선택, 비밀값)
+[입력] 명령행 옵션(--config/--db/--host/--port), 환경변수 MINIWATCH_WEBHOOK_URL(선택, 비밀값), MINIWATCH_AUTH(선택, "아이디:비밀번호")
 [출력] SQLite 파일(--db), 콘솔 로그(알림 발생/복구), 웹 대시보드
 [연결되는 파일] collectors.py → storage.py → alerts.py 순서로 호출, webapp.py 로 서비스
 
@@ -105,7 +105,13 @@ def main() -> None:
     t = threading.Thread(target=collect_loop, args=(config, storage, stop), daemon=True)
     t.start()
 
-    server = create_server(storage, args.host, args.port)
+    # 대시보드 인증(선택): 환경변수 MINIWATCH_AUTH="아이디:비밀번호". 코드·설정 파일에 넣지 않고 환경변수로만 받는다(비밀값 원칙).
+    auth = os.environ.get("MINIWATCH_AUTH") or None
+    if auth is not None and ":" not in auth:
+        raise SystemExit("MINIWATCH_AUTH 는 '아이디:비밀번호' 형식이어야 합니다.")
+    if auth is None and args.host not in ("127.0.0.1", "localhost", "::1"):
+        log.warning("대시보드가 %s 에 공개되는데 인증이 꺼져 있습니다(MINIWATCH_AUTH 미설정).", args.host)
+    server = create_server(storage, args.host, args.port, auth)
     log.info("대시보드: http://%s:%d  (종료: Ctrl+C)", args.host, args.port)
     try:
         server.serve_forever()  # 여기서 요청을 계속 기다린다(종료될 때까지 돌아오지 않음)

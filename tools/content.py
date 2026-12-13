@@ -55,7 +55,7 @@ def analysis():
                 ["통합 대시보드", "통합 대시보드, AIOps", "웹 대시보드 구현(◐). AIOps 는 미구현"],
                 ["통합 운영 관리", "서버·스토리지·시설장비·데이터센터·3D 상면·운영 자동화·네트워크·무선·트래픽·ACI·T-SDN", "서버 관리, 네트워크(TCP/DNS) 관리 구현(◐). 나머지 미구현"],
                 ["옵저버빌리티", "애플리케이션 성능·엔드 투 엔드·실제 사용자 체감·DB 성능·S/W 보안 취약점·통합 로그(SIEM)", "HTTP 응답시간 측정 일부(◐). 나머지 미구현"],
-                ["클라우드 관리", "CMP·VM·컨테이너·퍼블릭 클라우드", "컨테이너 배포 매니페스트(YAML)·Dockerfile 작성(◐, 미검증). CMP·VM·퍼블릭 클라우드는 미구현"],
+                ["클라우드 관리", "CMP·VM·컨테이너·퍼블릭 클라우드", "컨테이너 배포 매니페스트(YAML)·Dockerfile 작성, CI 의 Docker·kind 클러스터에서 기동 확인(◐: 운영 클러스터 미검증). CMP·VM·퍼블릭 클라우드는 미구현"],
                 ["서비스 관리", "서비스 포털·서비스 데스크·서비스 수준 관리·IT 자산 관리", "IT 자산 목록 구현(◐). 나머지 미구현"],
                 ["예방점검체계", "예방점검", "설치 전 환경 점검 + 이력 저장 구현(◐)"],
             ], [20, 45, 35]),
@@ -77,9 +77,9 @@ def analysis():
         {"title": "5. 범위 제외 및 한계", "blocks": [
             ("bul", [
                 "WatchAll 전체 제품군(APM·SIEM·CMP·ITSM·AIOps 등)은 구현하지 않았다. 이 프로젝트는 '수집·알림·시각화 핵심 흐름'을 이해했음을 보이는 학습용 구현이다.",
-                "쿠버네티스 매니페스트(k8s/*.yaml)와 Dockerfile·docker-compose.yml 은 작성했지만, 개발 PC 에 kubectl·kind·Docker 가 없어 빌드·배포·실행 검증은 하지 못했다. YAML 구조(이름·라벨 일치, 보안 설정)만 자동 테스트로 확인했다.",
-                "Bash 점검 스크립트(scripts/linux)는 실제 리눅스 서버가 아니라 Windows 의 Git Bash 에서 문법 검사와 일부 항목 실행만 했다.",
-                "단일 서버·단일 프로세스 구조이며 대시보드에 로그인(인증) 기능이 없어 로컬 전용(127.0.0.1)을 기본으로 한다.",
+                "개발 PC 에는 kubectl·kind·Docker 가 없어, 이미지 빌드·kind 배포·Bash 실행은 GitHub Actions 의 일회용 리눅스 서버에서 검증했다(Pod Ready·헬스체크·자체 점검 통과). 운영 클러스터, NetworkPolicy 의 실제 차단 효과, docker-compose.yml 실행은 검증하지 못했다.",
+                "Bash 점검 스크립트(scripts/linux)는 shellcheck 통과 및 GitHub Actions 의 Ubuntu 에서 실행 확인했다. 현장 서버에서 실행한 것은 아니다.",
+                "단일 서버·단일 프로세스 구조이며 기본은 인증 없는 로컬 전용(127.0.0.1)이다. 외부 공개용 Basic 인증은 선택 기능이고(MINIWATCH_AUTH), HTTPS·계정/권한 구분은 구현하지 않았다.",
                 "실제 고객망(방화벽·프록시·다중 서버) 검증은 하지 못했다. 장애 재현은 localhost 에서 수행했다.",
             ]),
         ]},
@@ -112,23 +112,23 @@ def spec():
         ["FR-10", "읽기 전용 API", "/healthz, /api/latest, /api/series, /api/alerts, /api/assets, /api/inspections 를 JSON 으로 제공한다(쓰기 기능 없음)", "상", DONE, "test_api_응답", "통합 대시보드"],
         ["FR-11", "장애 재현·대응 절차", "서비스 중단·응답 지연·CPU 과부하를 재현하는 도구와 원인 분석 절차서(RUNBOOK)를 제공한다", "상", DONE, "fault_inject.py 3종 재현 로그", "유지보수/장애 대응"],
         ["FR-12", "고객 교육 자료", "비전문가용 대시보드 사용 안내와 문의 시 전달 정보를 제공한다", "중", DONE, "문서 검토", "고객교육"],
-        ["FR-13", "쿠버네티스 배포 매니페스트", "Namespace·ConfigMap·Deployment·Service·NetworkPolicy 를 YAML 로 선언한다. 비 root·읽기 전용 파일시스템·권한 제거·probe(/healthz)·자원 제한을 포함한다", "중", PART, "test_k8s.py(YAML 구조·보안 설정 검사). 실제 클러스터 배포는 미검증", "컨테이너·클라우드 관리"],
-        ["FR-14", "리눅스 서버 점검(Bash)", "server_check.sh 로 부하·메모리·디스크·TCP·DNS·설정 파일 권한·root 실행 여부를 점검하고, k8s_diag.sh 로 쿠버네티스 장애 정보를 수집한다", "중", PART, "bash -n 문법 검사 테스트. Git Bash 에서 일부 항목 실행. 리눅스 서버·클러스터에서는 미실행", "서버 관리·예방점검"],
+        ["FR-13", "쿠버네티스 배포 매니페스트", "Namespace·ConfigMap·Deployment·Service·NetworkPolicy 를 YAML 로 선언한다. 비 root·읽기 전용 파일시스템·권한 제거·probe(/healthz)·자원 제한을 포함한다", "중", DONE, "test_k8s.py(YAML 구조·보안 설정 검사) + CI: kind 클러스터 배포·Ready·헬스체크 확인. 운영 클러스터는 미검증", "컨테이너·클라우드 관리"],
+        ["FR-14", "리눅스 서버 점검(Bash)", "server_check.sh 로 부하·메모리·디스크·TCP·DNS·설정 파일 권한·root 실행 여부를 점검하고, k8s_diag.sh 로 쿠버네티스 장애 정보를 수집한다", "중", DONE, "bash -n 문법 검사 테스트 + CI: shellcheck, Ubuntu 에서 server_check.sh 실행, kind 클러스터에서 k8s_diag.sh 실행. 현장 서버는 미실행", "서버 관리·예방점검"],
     ]
     nfr = [
-        ["NFR-01", "보안", "기본 127.0.0.1 바인딩, 읽기 전용 API, 정적 파일 화이트리스트, SQL 바인딩(?), 비교연산자 화이트리스트(eval 금지), 프런트 textContent(XSS 방지), CSP·nosniff 헤더, http/https 이외 URL 스킴 거부", "상", DONE, "test_http_이외_스킴은_거부, 경로 조작 404 테스트", "보안 기초"],
+        ["NFR-01", "보안", "기본 127.0.0.1 바인딩, 선택 Basic 인증(MINIWATCH_AUTH, 상수시간 비교), 읽기 전용 API, 정적 파일 화이트리스트, SQL 바인딩(?), 비교연산자 화이트리스트(eval 금지), 프런트 textContent(XSS 방지), CSP·nosniff 헤더, http/https 이외 URL 스킴 거부", "상", DONE, "test_http_이외_스킴은_거부, 경로 조작 404, test_basic_인증", "보안 기초"],
         ["NFR-02", "비밀값 관리", "웹훅 URL 등은 환경변수로만 주입. 저장소에 키·토큰·계정을 넣지 않는다", "상", DONE, "커밋 전 비밀값 검색", "보안 기초"],
         ["NFR-03", "이식성·재현성", "Windows 에서 Python 과 psutil 만으로 실행. Docker 는 선택", "상", DONE, "README 실행 절차", "-"],
         ["NFR-04", "신뢰성", "한 주기의 오류가 수집 루프 전체를 멈추지 않는다. 대상 장애도 데이터로 기록한다", "상", DONE, "코드 검토, 장애 재현", "운영 안정성"],
         ["NFR-05", "성능·자원", "기본 수집 주기 10초, 주기 시간 보정으로 일정 간격 유지. DB 무한 증가 방지(보관기간)", "중", DONE, "코드 검토", "-"],
-        ["NFR-06", "유지보수성", "수집·저장·알림·표시 분리, 자동 테스트 19개, 한글 주석 상세화", "중", DONE, "python -m unittest 19개 통과", "-"],
+        ["NFR-06", "유지보수성", "수집·저장·알림·표시 분리, 자동 테스트 20개, 한글 주석 상세화", "중", DONE, "python -m unittest 20개 통과(CI: Python 3.10~3.14)", "-"],
     ]
     cols = ["ID", "요구사항명", "상세 설명", "우선순위", "구현 상태", "검증 방법", "WatchAll 대응"]
     w = [7, 11, 36, 6, 7, 21, 12]
     return _doc("2_요구사항명세서", "요구사항 명세서", "기능·비기능 요구사항 정의와 검증 추적", [
         {"title": "1. 개요", "blocks": [
             ("p", "이 문서는 mini-watchall 의 요구사항을 식별자(ID)별로 정의하고, 각 요구사항이 어떤 테스트·시연으로 검증되었는지(추적성)를 기록한다."),
-            ("bul", ["우선순위: 상=핵심, 중=보조", "구현 상태: ● 구현·검증 / ◐ 일부 / ○ 미구현", "검증 방법의 테스트 이름은 tests/test_all.py 의 함수 이름이다(총 19개, 모두 통과)"]),
+            ("bul", ["우선순위: 상=핵심, 중=보조", "구현 상태: ● 구현·검증 / ◐ 일부 / ○ 미구현", "검증 방법의 테스트 이름은 tests/test_all.py 의 함수 이름이다(총 20개, 모두 통과)"]),
         ]},
         {"title": "2. 기능 요구사항 (FR)", "blocks": [("tbl", cols, fr, w)]},
         {"title": "3. 비기능 요구사항 (NFR)", "blocks": [("tbl", cols, nfr, w)]},
@@ -302,7 +302,7 @@ def portfolio():
             ("tbl", ["항목", "내용"], [
                 ["유형 / 인원", "개인 프로젝트 / 1인"],
                 ["기술", "Python 3.14, Bash, SQL(SQLite), HTML/JavaScript, YAML(쿠버네티스), psutil, unittest, Dockerfile"],
-                ["규모", "앱·스크립트·배포 파일(주석 포함, Python·HTML/JS·Bash·YAML·Dockerfile) 약 1,750줄 + 자동 테스트 19개(약 430줄) + 제출 문서 10종(PDF·PPTX)"],
+                ["규모", "앱·스크립트·배포 파일(주석 포함, Python·HTML/JS·Bash·YAML·Dockerfile) 약 1,800줄 + 자동 테스트 20개(약 470줄) + 제출 문서 10종(PDF·PPTX)"],
                 ["실행", "pip install -r requirements.txt → python -m miniwatch --config config.json"],
             ], [20, 80]),
         ]},
@@ -317,7 +317,7 @@ def portfolio():
             ], [18, 42, 40]),
         ]},
         {"title": "4. 결과와 검증", "blocks": [
-            ("bul", ["자동 테스트 19개 전부 통과(알림 엔진·웹훅·수집기·저장소·API·통합 시나리오·K8s YAML 구조·셸 문법). 실제 로컬 TCP/HTTP 서버를 띄워 열림/닫힘·200/500 을 측정(모킹 최소화).",
+            ("bul", ["자동 테스트 20개 전부 통과(알림 엔진·웹훅·수집기·저장소·API·Basic 인증·통합 시나리오·K8s YAML 구조·셸 문법). GitHub Actions 에서 Python 3.10~3.14 모두 통과. 실제 로컬 TCP/HTTP 서버를 띄워 열림/닫힘·200/500 을 측정(모킹 최소화).",
                      "장애 3종 실제 재현: ① 서비스 중단 → service-down FIRING → 복구 RESOLVED ② 응답 1초 지연 → slow-response FIRING ③ CPU 100% → high-cpu FIRING → 부하 종료 후 RESOLVED.",
                      "수집 주기를 2초로 줄여 재현했고, 실제 설정(10초)에서는 발생까지 시간이 더 걸립니다. 재현은 localhost 기준입니다."]),
         ]},
@@ -342,7 +342,7 @@ def portfolio():
                 ["서버", "CPU·메모리·디스크 지표·임계치·보관 정책, 리눅스 Bash 점검 스크립트", "구현(Bash 는 리눅스 서버 미실행)"],
                 ["네트워크", "TCP 연결·지연, HTTP 상태, DNS, 방화벽 확인 절차", "구현"],
                 ["보안", "로컬 바인딩, 입력 검증, 인젝션·XSS·경로 조작 방어, 비밀값 분리", "기초 수준 구현"],
-                ["쿠버네티스", "Deployment·Service·ConfigMap·NetworkPolicy 매니페스트, 비 root·읽기 전용 파일시스템 등 보안 설정, 장애 진단 스크립트 작성", "미검증(클러스터 배포 안 함)"],
+                ["쿠버네티스", "Deployment·Service·ConfigMap·NetworkPolicy 매니페스트, 비 root·읽기 전용 파일시스템 등 보안 설정, 장애 진단 스크립트 작성", "kind 클러스터 배포·기동 확인(CI), 운영 클러스터 미검증"],
             ], [20, 56, 24]),
         ]},
         {"title": "7. AI 활용 방식 (정직하게)", "blocks": [
@@ -351,7 +351,7 @@ def portfolio():
                      "원칙: 출력 그대로 믿지 않고 실행 결과로 검증, 비밀값은 AI 입력과 코드에 넣지 않음, 설명하지 못하는 코드는 쓰지 않음."]),
         ]},
         {"title": "8. 한계와 향후 계획", "blocks": [
-            ("bul", ["한계: 단일 서버·인증 없음(로컬 전용)·SQLite 규모 한계·Docker 실행 미검증·실제 고객망 검증 없음.",
+            ("bul", ["한계: 단일 서버·SQLite 규모 한계·기본은 인증 없는 로컬 전용(선택 Basic 인증, HTTPS·계정 구분 없음)·운영 클러스터/현장 서버/실제 고객망 검증 없음. Docker·kind·Linux Bash 는 CI 에서 검증.",
                      "향후: Docker/kind 환경에서 매니페스트 실제 배포·검증과 Prometheus·Grafana 학습, SNMP 수집, 로그 기반 이벤트 탐지(SIEM 개념), 대시보드 인증·HTTPS.",
                      "자격증 준비: 정보처리기사·CCNA·리눅스마스터 중 학습 계획 수립(이력서에 별도 기재)."]),
         ]},

@@ -295,6 +295,47 @@ class WebApiTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_basic_인증(self):
+        """auth 를 켜면 /healthz 외 경로는 인증이 없거나 틀리면 401, 맞으면 200 이고, 끄면(기본) 인증 없이 열리는지 검증한다."""
+        import base64   # 테스트용 Authorization 헤더 값을 만들 때만 필요(이 테스트 안에서만 사용)
+
+        def basic(cred):
+            """"아이디:비밀번호" 를 Basic 인증 헤더 값("Basic xxxx")으로 바꾼다."""
+            return "Basic " + base64.b64encode(cred.encode()).decode()
+
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            server = create_server(st, "127.0.0.1", 0, auth="admin:s3cret")
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            try:
+                def status(path, header=None):
+                    """경로 path 에 (선택적으로 Authorization 헤더를 붙여) GET 요청을 보내고 상태코드를 돌려준다."""
+                    req = urllib.request.Request(base + path)
+                    if header:
+                        req.add_header("Authorization", header)
+                    try:
+                        return urllib.request.urlopen(req).status
+                    except urllib.error.HTTPError as e:
+                        return e.code
+
+                self.assertEqual(status("/healthz"), 200)                          # probe 용: 인증 없이 열림
+                self.assertEqual(status("/api/latest"), 401)                       # 헤더 없음
+                self.assertEqual(status("/api/latest", basic("admin:wrong")), 401)  # 비밀번호 틀림
+                self.assertEqual(status("/api/latest", "Basic !!!not-base64"), 401)  # 형식이 깨진 헤더도 오류 없이 401
+                self.assertEqual(status("/api/latest", "Bearer abc"), 401)          # 다른 방식 헤더
+                self.assertEqual(status("/api/latest", basic("admin:s3cret")), 200)  # 정답
+                self.assertEqual(status("/", basic("admin:s3cret")), 200)           # 대시보드 HTML 도 보호됨
+                self.assertEqual(status("/"), 401)
+                # 로그인 창을 띄우는 WWW-Authenticate 헤더가 있어야 브라우저가 아이디·비밀번호를 물어본다.
+                try:
+                    urllib.request.urlopen(base + "/")
+                except urllib.error.HTTPError as e:
+                    self.assertIn("Basic", e.headers.get("WWW-Authenticate", ""))
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 # 이 파일을 직접 실행(python tests/test_all.py)했을 때 테스트를 시작한다.
 if __name__ == "__main__":

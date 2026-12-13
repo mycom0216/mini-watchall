@@ -26,6 +26,8 @@
 # 타입 힌트를 문자열처럼 미뤄 해석(순환 참조 방지, 최신 표기 허용).
 from __future__ import annotations
 
+import base64  # Basic 인증 헤더("Authorization: Basic <base64>")의 값을 원래 "아이디:비밀번호" 로 되돌리는 데 쓴다.
+import hmac  # compare_digest: 비밀번호를 "걸린 시간이 같은" 방식으로 비교해, 응답 시간으로 비밀번호를 추측하는 공격(타이밍 공격)을 막는다.
 import json  # 파이썬 dict/list 를 JSON 문자열로 바꿔(dumps) API 응답 본문을 만든다.
 # BaseHTTPRequestHandler = 요청 한 건을 처리하는 클래스의 부모(do_GET 등을 우리가 채운다).
 # ThreadingHTTPServer    = 요청마다 별도 스레드를 만들어 동시에 여러 접속을 처리하는 서버(한 요청이 느려도 다른 요청이 안 막힘).
@@ -40,8 +42,12 @@ from .storage import Storage  # 데이터를 읽어 올 저장소
 _INDEX = Path(__file__).parent / "static" / "index.html"
 
 
-def make_handler(storage: Storage):
-    """Storage 를 주입한 요청 처리 클래스를 만든다. (전역 변수 없이 테스트에서 임시 DB 를 쓰기 위함)
+def make_handler(storage: Storage, auth: str | None = None):
+    """Storage 를 주입한 요청 처리 클래스를 만든다. auth="아이디:비밀번호" 를 주면 /healthz 외 모든 경로에 Basic 인증을 요구한다.
+
+    (기본값 None = 인증 없음. 기본이 127.0.0.1 전용이라 그대로 두어도 같은 PC 에서만 접속된다.)
+
+     (전역 변수 없이 테스트에서 임시 DB 를 쓰기 위함)
 
     "주입(injection)" = 클래스가 쓸 부품(storage)을 밖에서 넘겨주는 방식. 함수 안에서 클래스를 정의(클로저)하면
     Handler 가 바깥 함수의 storage 변수를 그대로 기억해서 쓸 수 있다.
@@ -68,9 +74,33 @@ def make_handler(storage: Storage):
             """파이썬 객체를 JSON 으로 응답한다. 상태코드 기본 200(성공). charset=utf-8 로 한글이 깨지지 않게 한다."""
             self._send(code, json.dumps(obj).encode(), "application/json; charset=utf-8")
 
+        def _authorized(self) -> bool:
+            """auth 가 설정돼 있으면 요청의 Authorization 헤더가 "Basic base64(아이디:비밀번호)" 와 일치하는지 검사한다."""
+            if auth is None:
+                return True   # 인증을 켜지 않은 기본 상태
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Basic "):
+                return False
+            try:
+                given = base64.b64decode(header[6:], validate=True).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):   # base64 가 아니거나 UTF-8 이 아닌 값 = 잘못된 헤더
+                return False
+            # == 대신 compare_digest: 문자열이 다른 위치에서 비교를 일찍 끝내지 않아 응답 시간으로 정답을 추측할 수 없다.
+            return hmac.compare_digest(given.encode("utf-8"), auth.encode("utf-8"))
+
         def do_GET(self):  # noqa: N802 (http.server 규약상 이름 고정)
             """GET 요청이 올 때 자동 호출된다(메서드 이름이 do_GET 이어야 http.server 가 찾는다). 경로에 따라 분기한다."""
-            url = urlparse(self.path)  # self.path 예: "/api/series?target=local&name=cpu_percent"
+            url = urlparse(self.path)
+            # /healthz 는 인증에서 제외한다: 쿠버네티스 probe·로드밸런서는 비밀번호를 모르고, 이 경로는 {"status":"ok"} 외에 아무 정보도 주지 않는다.
+            if url.path != "/healthz" and not self._authorized():
+                body = b'{"error": "unauthorized"}'
+                self.send_response(401)   # 401 = 인증 필요. WWW-Authenticate 가 있어야 브라우저가 로그인 창을 띄운다.
+                self.send_header("WWW-Authenticate", 'Basic realm="mini-watchall"')
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return  # self.path 예: "/api/series?target=local&name=cpu_percent"
             q = parse_qs(url.query)  # 쿼리스트링을 {"target": ["local"], ...} 로. 값이 "리스트"인 점에 주의(같은 키 반복 허용)
             if url.path in ("/", "/index.html"):
                 self._send(200, _INDEX.read_bytes(), "text/html; charset=utf-8")
@@ -105,9 +135,11 @@ def make_handler(storage: Storage):
 
 
 def create_server(  # port=0 을 주면 OS 가 빈 포트를 배정한다(테스트용)
-    storage: Storage, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
+    storage: Storage, host: str = "127.0.0.1", port: int = 8000, auth: str | None = None) -> ThreadingHTTPServer:
     """웹 서버 객체를 만든다(아직 시작 전). 시작은 호출한 쪽에서 serve_forever() 로 한다.
 
     host: 접속을 받을 주소(기본 127.0.0.1 = 이 PC 에서만 접속 가능). port: 포트 번호(기본 8000).
+    auth: "아이디:비밀번호"(선택). 주면 Basic 인증을 켠다. 주의: Basic 은 암호화가 아니라 base64 "인코딩"일 뿐이라 HTTP 에서는 평문과 같다.
+          반드시 HTTPS(리버스 프록시·Ingress 의 TLS) 뒤에서만 외부에 노출해야 한다.
     """
-    return ThreadingHTTPServer((host, port), make_handler(storage))
+    return ThreadingHTTPServer((host, port), make_handler(storage, auth))

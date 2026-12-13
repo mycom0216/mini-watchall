@@ -59,11 +59,11 @@
 | `scripts/linux/server_check.sh` | **Bash** 리눅스 서버 점검(부하·메모리·디스크·TCP·DNS·설정파일 권한·root 실행 여부) |
 | `scripts/linux/k8s_diag.sh` | **Bash + kubectl** 쿠버네티스 장애 진단 수집(읽기 전용) |
 | `k8s/*.yaml` | **YAML** 쿠버네티스 배포 매니페스트(미배포 검증) |
-| `tests/test_all.py`, `tests/test_k8s.py` | 자동 테스트 19개 (K8s·셸은 구조/문법만 검사) |
+| `tests/test_all.py`, `tests/test_k8s.py` | 자동 테스트 20개 (K8s·셸은 구조/문법 검사. 실제 배포·실행은 아래 "원격 검증(CI)") |
 
 ## 3. 실행 방법 (Windows, Docker 불필요)
 
-필요: Python 3.10+ 권장 (**실제로 개발·테스트한 버전은 3.14 / Windows 11 뿐**, 다른 버전은 미검증)
+필요: Python 3.10+ (Windows 11 + 3.14 에서 개발, **GitHub Actions 의 Ubuntu 에서 3.10·3.11·3.12·3.13·3.14 모두 테스트 통과**. Windows 에서의 다른 버전, macOS 는 미검증)
 
 > **사용 언어와 이유** (와치텍 채용 안내문에는 프로그래밍 언어 요구가 없고, 요구 분야는 네트워크·서버·쿠버네티스·보안입니다. 회사의 내부 기술 스택은 확인하지 못했습니다.)
 >
@@ -100,15 +100,18 @@ $env:MINIWATCH_WEBHOOK_URL = "https://hooks.example.com/..."   # 본인 URL
 python -m miniwatch --config config.json
 ```
 
-**Docker(선택)**: `docker compose up --build`. ⚠ 이 PC 에는 Docker 가 설치되어 있지 않아 **Dockerfile/compose 는 작성만 했고 빌드·실행 검증은 하지 못했습니다(미검증).** 문법·경로는 직접 읽어 점검했지만 실제 동작은 보장하지 않습니다. 컨테이너 안에서는 호스트가 아닌 컨테이너 자원이 측정됩니다.
+**대시보드 인증(선택)**: 외부에 공개할 때만 `MINIWATCH_AUTH=아이디:비밀번호` 환경변수를 설정해 실행하면 Basic 인증이 켜집니다(`/healthz` 는 헬스체크용이라 제외). Basic 은 HTTPS 가 아니면 평문과 같으므로 TLS 를 제공하는 프록시 뒤에서만 쓰세요. 기본(미설정)은 인증 없는 로컬 전용입니다.
+
+**Docker(선택)**: `docker compose up --build`. 이 PC 에는 Docker 가 없어 로컬에서는 못 돌렸지만, **GitHub Actions 에서 `Dockerfile` 빌드 → 컨테이너 실행 → `/healthz` 응답 → 사용자 UID 1000(비 root) 확인까지 통과했습니다.** `docker-compose.yml` 자체는 CI 에서 실행하지 않았습니다(미검증). 컨테이너 안에서는 호스트가 아닌 컨테이너 자원이 측정됩니다.
 
 
-### 쿠버네티스 배포 (매니페스트 작성 완료 · **실제 클러스터 배포는 미검증**)
+### 쿠버네티스 배포 (kind 클러스터 배포 확인 · 운영 클러스터는 미검증)
 
-> ⚠ 이 PC 에는 `kubectl`·`kind`·Docker 가 없어 **클러스터에 배포해 보지 못했습니다.** 검증한 것은 (1) YAML 문법과 자원 간 이름·라벨 일치, 보안 설정 누락 여부(`tests/test_k8s.py`)뿐입니다. 이미지 빌드, Pod 기동, probe 동작, NetworkPolicy 적용은 확인하지 않았습니다.
+> 이 PC 에는 `kubectl`·`kind`·Docker 가 없어 로컬에서는 못 돌렸습니다. 대신 **GitHub Actions 가 임시 kind 클러스터를 만들어 `kubectl apply -k k8s` 로 배포하고**, Pod 가 Ready(재시작 0회)가 되는지, `/healthz` 와 앱의 TCP·HTTP·DNS 자체 점검이 모두 up=1 인지, `k8s_diag.sh` 가 실행되는지 확인했습니다. 이 과정에서 `command` 누락으로 Pod 가 기동하지 못하는 **실제 오류를 찾아 고쳤습니다**(YAML 구조 테스트로는 잡히지 않던 오류).
+> **미검증:** NetworkPolicy 가 실제로 트래픽을 "차단"하는지(객체 생성만 확인), 운영용 클러스터(EKS/GKE 등)·Ingress·영구 저장소.
 
 ```powershell
-docker build -t mini-watchall:1.0 .              # 이미지 빌드(미검증)
+docker build -t mini-watchall:1.0 .              # 이미지 빌드
 kind load docker-image mini-watchall:1.0         # kind 클러스터에 이미지 넣기(kind 사용 시)
 kubectl apply -k k8s/                            # 네임스페이스·ConfigMap·Deployment·Service·NetworkPolicy 한 번에 적용
 kubectl -n miniwatch port-forward svc/miniwatch 8000:8000   # → http://127.0.0.1:8000
@@ -134,7 +137,7 @@ python -m unittest discover -s tests -t . -v
 - 통합: 포트 닫힘 2회 → FIRING → 포트 열림 → RESOLVED
 - 웹 API: 응답 JSON, 필수 파라미터 누락 400, 경로 조작 404
 
-결과: 19개 테스트 모두 통과(쿠버네티스 테스트는 YAML 구조 검사이며 PyYAML 이 없으면 건너뜁니다: `pip install pyyaml`). 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
+결과: 20개 테스트 모두 통과(쿠버네티스 테스트는 YAML 구조 검사이며 PyYAML 이 없으면 건너뜁니다: `pip install pyyaml`). 설치 전 점검은 `python scripts/precheck.py` 로 실행해 PASS/WARN 이 의도대로 나오는 것을 확인했습니다. 장애 3종(서비스 중단·응답 지연·CPU 과부하)도 `fault_inject.py` 로 실제 재현해 FIRING/RESOLVED 를 확인했습니다 → [RUNBOOK](docs/RUNBOOK.md). 또한 2초 주기 설정으로 앱+가짜 서비스를 실제 실행해, 중단 시 FIRING 2건·복구 시 RESOLVED 가 API/대시보드에 나타나는 것을 직접 확인했습니다.
 
 ## 5. 핵심 설계 이유 (면접 대비)
 
@@ -178,7 +181,7 @@ python -m unittest discover -s tests -t . -v
 | **서버** | CPU·메모리·디스크 지표 이해, 임계치 설계, 보관기간 정리 | `collectors.collect_server`, `storage.purge_older_than` |
 | **네트워크** | TCP 연결 성공/지연, HTTP 상태코드, DNS 시간, ping 대신 TCP 를 쓰는 이유, 방화벽 확인 절차 | `collectors.check_*`, INSTALL 방화벽 요령 |
 | **보안** | 최소 노출(로컬 바인딩), 입력 검증·인젝션·XSS·경로 조작 방어, 비밀값 분리 | `webapp.py`, `alerts.py`, `index.html` |
-| 쿠버네티스 | 배포 매니페스트(Deployment·Service·ConfigMap·NetworkPolicy)와 보안 설정, 장애 진단 스크립트를 **작성**함. **실제 클러스터 배포·동작은 미검증**(kubectl/kind 없음) | `k8s/`, `scripts/linux/k8s_diag.sh`, `tests/test_k8s.py` |
+| 쿠버네티스 | 배포 매니페스트(Deployment·Service·ConfigMap·NetworkPolicy)와 보안 설정, 장애 진단 스크립트를 작성하고 **CI 의 kind 클러스터에 실제 배포해 기동·헬스체크 확인**(NetworkPolicy 차단 효과·운영 클러스터는 미검증) | `k8s/`, `scripts/linux/k8s_diag.sh`, `tests/test_k8s.py` |
 
 ### 7-3. 기타 요건
 - **고객·동료와 소통·협업**: 고객용 매뉴얼, 장애 보고 형식(RUNBOOK 공통 흐름). 단, 실제 협업 프로젝트 경험은 아님(개인 프로젝트).
@@ -189,7 +192,7 @@ python -m unittest discover -s tests -t . -v
 공고의 "AI를 활용한 기술 이슈 해결"에 맞춰, 이 프로젝트에서 AI(Claude Code)를 어떻게 썼는지 밝힙니다.
 
 - **사용한 부분**: 회사·공고 조사, 구조 설계 초안, 코드·테스트·문서의 초안 작성, 테스트 실패/경고 원인 분석(unittest 탐색 오류, `HTTPError` ResourceWarning 등), 장애 재현 후 로그 해석 보조.
-- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 19개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
+- **직접 확인한 부분**: AI가 만든 코드를 실제로 실행해 테스트 20개와 장애 3종 재현 결과를 확인했고, 알림 해제 누락 결함도 재현 로그로 확인한 뒤 수정했습니다.
 - **원칙**: AI 출력은 그대로 믿지 않고 실행 결과로 검증, 비밀값·개인정보는 AI 입력과 코드에 넣지 않음, 설명할 수 없는 코드는 쓰지 않음.
 - **면접 대비**: 위 코드의 동작 원리(상태 기계, TCP connect, no-data 처리 등)는 본인이 직접 설명할 수 있어야 합니다. 코드를 읽으며 `for_count` 를 바꿔 실험해 보세요.
 
@@ -198,10 +201,23 @@ python -m unittest discover -s tests -t . -v
 - *에이전트 방식 vs 에이전트리스(SNMP/원격 수집)?* → 이 프로젝트는 에이전트형(로컬 psutil)+원격 점검(TCP/HTTP) 혼합입니다. 다수 서버로 확장하려면 각 서버 에이전트가 중앙으로 push 하거나 SNMP 로 pull 하는 구조가 필요합니다.
 - *확장한다면?* → SNMP 수집, 프로세스/로그 감시, 알림 억제(점검 시간), 인증 + HTTPS, Prometheus exporter 형식 제공, 쿠버네티스 배포.
 
+## 원격 검증 (CI)
+
+개발 PC(Windows)에 없는 환경을 보완하려고 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 이 push 때마다 GitHub 의 리눅스 서버에서 아래를 실행합니다. 결과는 저장소의 **Actions** 탭에서 볼 수 있습니다.
+
+| 작업 | 실제로 하는 일 |
+|---|---|
+| tests (3.10~3.14) | 단위 테스트 20개를 Python 5개 버전에서 실행 |
+| bash | `shellcheck` 정적 분석 + `server_check.sh` 를 리눅스에서 실행(메모리·부하·DNS·열린/닫힌 포트) |
+| docker | 이미지 빌드 → 실행 → `/healthz` → UID 1000 확인 → `MINIWATCH_AUTH` 로 401/200 확인 |
+| kubernetes | kind 클러스터 생성 → `kubectl apply -k k8s` → Ready·헬스체크·자체 점검 up=1·보안 설정·재시작 0회 → `k8s_diag.sh` 실행 |
+
+> CI 가 "통과"여도 **일회용 테스트 서버에서 확인된 것**일 뿐, 실제 고객 환경의 보장은 아닙니다.
+
 ## 8. 한계
-- 단일 호스트·단일 프로세스 구조(고가용성/다중 서버 수집 없음), 대시보드 인증 없음(로컬 전용 전제).
+- 단일 호스트·단일 프로세스 구조(고가용성/다중 서버 수집 없음). 대시보드 인증은 **선택 기능**(환경변수 `MINIWATCH_AUTH=아이디:비밀번호` 로 Basic 인증)이며 기본은 로컬 전용(127.0.0.1)입니다. Basic 인증은 HTTPS 가 아니면 평문과 같아 **HTTPS(리버스 프록시·Ingress TLS)는 직접 구현하지 않았습니다**. 사용자 계정·권한 구분도 없습니다.
 - 시계열 저장은 SQLite 라 대규모에는 부적합.
-- Docker·쿠버네티스는 파일만 작성했고 실제 빌드·배포는 하지 못했습니다(미검증). 리눅스 Bash 스크립트도 실제 리눅스 서버가 아니라 Windows 의 Git Bash 에서 일부만 실행해 봤습니다.
+- Docker·쿠버네티스·리눅스 Bash 는 개발 PC 가 아니라 **GitHub Actions 의 Ubuntu 러너(일회용 가상 서버)에서 검증**했습니다. 실제 현장 서버·운영 클러스터에서 돌려 본 것은 아닙니다.
 - 장애 재현은 localhost 환경 기준이며, 실제 고객망(방화벽·프록시·다중 서버)에서의 검증은 하지 못했습니다.
 
 ## 9. 제출용 문서(PDF·PPTX) 다시 만들기

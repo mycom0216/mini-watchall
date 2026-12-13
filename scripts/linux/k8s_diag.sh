@@ -5,7 +5,7 @@
 #   "Pod 가 안 뜬다 / 계속 재시작한다 / 접속이 안 된다" 같은 문의가 왔을 때 원인을 좁히는 첫 단계를 자동화한 것이다.
 # [입력] 첫 번째 인자 = 네임스페이스(기본 miniwatch)   [출력] 진단 정보(읽기 전용 명령만 사용, 아무것도 바꾸지 않음)
 # [사용 예]  bash scripts/linux/k8s_diag.sh [네임스페이스]
-# [검증 상태] kubectl 이 없는 PC 에서 작성해 문법 검사(bash -n)만 했다. 실제 클러스터에서는 실행하지 못했다.
+# [검증 상태] shellcheck 통과. GitHub Actions 의 kind 클러스터에서 실행해 오류 없이 끝나는 것을 확인했다. 운영 클러스터에서는 실행하지 않았다.
 #
 # 쿠버네티스 장애 확인 순서(일반적인 접근):
 #   ① get pods : Pod 상태(Running/Pending/CrashLoopBackOff 등)
