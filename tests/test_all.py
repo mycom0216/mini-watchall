@@ -1,4 +1,4 @@
-"""자동 테스트(총 15개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
+"""자동 테스트(총 19개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
 [연결] miniwatch 의 alerts/collectors/storage/webapp 전부. 포트는 OS 배정으로 충돌을 피하고,
 임시 DB 는 테스트 후 삭제되어 실제 miniwatch.db 에 영향이 없다.
 실행: python -m unittest discover -s tests -v
@@ -46,6 +46,7 @@ class AlertEngineTest(unittest.TestCase):
     """알림 엔진(alerts.py)의 상태 기계(OK → FIRING → RESOLVED)가 규칙대로 동작하는지 검증한다."""
 
     def setUp(self):
+        """각 테스트 직전에 새 엔진을 만들어, 테스트끼리 상태(연속 횟수·FIRING 집합)가 섞이지 않게 한다."""
         # setUp = 각 테스트 메서드가 실행되기 "직전마다" 호출된다. 테스트끼리 상태가 섞이지 않도록 엔진을 새로 만든다.
         # 규칙: CPU 가 80 초과인 상태가 3번 연속이면 발생.
         self.engine = AlertEngine([Rule("high-cpu", "cpu_percent", ">", 80, for_count=3)])
@@ -55,6 +56,7 @@ class AlertEngineTest(unittest.TestCase):
         return self.engine.evaluate([Sample("local", "cpu_percent", v)])
 
     def test_연속_3회_미만이면_발생하지_않는다(self):
+        """위반이 2번 이어지다 정상 값이 끼면 연속 횟수가 0 으로 돌아가 FIRING 이 나오지 않는지 검증한다(알림 피로 방지 규칙)."""
         self.assertEqual(self.feed(90), [])
         self.assertEqual(self.feed(90), [])
         self.assertEqual(self.feed(10), [])      # 끊기면 카운트 초기화
@@ -62,6 +64,7 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual(self.feed(90), [])
 
     def test_발생은_한번만_복구는_한번만(self):
+        """3번 연속 위반 시 FIRING 1번, 계속 위반해도 중복 알림 없음, 정상 복귀 시 RESOLVED 1번만 나오는지 검증한다(상태 기계의 핵심)."""
         self.feed(90)
         self.feed(90)
         ev = self.feed(90)
@@ -73,6 +76,7 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual(self.feed(10), [])
 
     def test_대상_접두사_필터(self):
+        """target_prefix 가 있는 규칙은 그 접두사로 시작하는 대상에만 적용되는지 검증한다."""
         # target_prefix="tcp:" 이면 이름이 "tcp:" 로 시작하는 대상에만 적용되어, "http:x" 의 up=0 은 무시되어야 한다.
         eng = AlertEngine([Rule("tcp-down", "up", "==", 0, for_count=1, target_prefix="tcp:")])
         ev = eng.evaluate([Sample("http:x", "up", 0), Sample("tcp:a:1", "up", 0)])
@@ -101,6 +105,7 @@ class AlertEngineTest(unittest.TestCase):
         self.assertEqual([e.state for e in eng.evaluate(slow)], ["FIRING"])   # 새로 3번 연속
 
     def test_허용되지_않은_연산자는_거부(self):
+        """허용 목록(>, >=, <, <=, ==) 밖의 연산자는 엔진을 만드는 순간 ValueError 로 거부되는지 검증한다(eval 을 쓰지 않는 보안 설계)."""
         # with self.assertRaises(예외): 블록 안에서 그 예외가 발생해야 통과. 보안상 "__import__" 같은 문자열 연산자를 막는지 확인.
         with self.assertRaises(ValueError):
             AlertEngine([Rule("x", "up", "__import__", 0)])
@@ -110,15 +115,19 @@ class WebhookTest(unittest.TestCase):
     """send_webhook 이 실제 로컬 서버로 JSON 을 보내는지, 위험한 스킴은 보내지 않는지 검증한다."""
 
     def test_웹훅_전송과_스킴_거부(self):
+        """로컬 가짜 서버로 웹훅 JSON 이 실제로 전송되는지, file:// 같은 스킴은 보내지 않는지, 연결 실패가 예외로 번지지 않는지 검증한다."""
         got = []   # 가짜 수신 서버가 받은 본문을 모아 둔다
 
         class H(http.server.BaseHTTPRequestHandler):
+            """테스트용 가짜 웹 서버의 요청 처리기(필요한 응답만 흉내 낸다)."""
             def do_POST(self):
+                """웹훅 POST 본문(JSON)을 읽어 got 목록에 저장하고 200 으로 응답한다."""
                 got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 self.send_response(200)
                 self.end_headers()
 
             def log_message(self, *a):
+                """접속 로그를 출력하지 않는다(테스트 출력이 지저분해지는 것을 막는다)."""
                 pass
 
         srv = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -140,11 +149,13 @@ class CollectorTest(unittest.TestCase):
     """수집기(collectors.py)가 실제 소켓/서버를 대상으로 올바른 측정값을 내는지 검증한다."""
 
     def test_서버_지표는_0에서_100_사이(self):
+        """CPU·메모리·디스크 사용률이 항상 0~100(%) 범위인지 검증한다."""
         for s in collect_server():
             # 비교 연산을 연달아 쓰는 "0 <= x <= 100" 은 파이썬의 범위 검사 문법. 두 번째 인자 s 는 실패 시 출력할 메시지.
             self.assertTrue(0 <= s.value <= 100, s)
 
     def test_tcp_열림과_닫힘(self):
+        """실제로 포트를 열었을 때 up=1(+지연 기록), 닫았을 때 up=0 이 나오는지 검증한다."""
         srv = socket.socket()
         srv.bind(("127.0.0.1", 0))  # 포트 0 = OS 가 빈 포트 배정
         srv.listen()  # 접속을 받는 상태 = 포트가 "열림"
@@ -158,13 +169,17 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(down["up"], 0.0)
 
     def test_http_상태코드(self):
+        """가짜 웹 서버가 200 과 500 을 돌려줄 때 up 과 http_status 값이 규칙대로 기록되는지 검증한다."""
         # 테스트 안에서 바로 정의한 가짜 서버: 경로가 /ok 면 200, 그 외(/boom 등)는 500(서버 오류)으로 응답한다.
         class H(http.server.BaseHTTPRequestHandler):
+            """테스트용 가짜 웹 서버의 요청 처리기(필요한 응답만 흉내 낸다)."""
             def do_GET(self):
+                """경로가 /ok 면 200, 그 외(/boom 등)는 500 으로 응답한다."""
                 self.send_response(200 if self.path == "/ok" else 500)
                 self.end_headers()
 
             def log_message(self, *a):
+                """접속 로그를 출력하지 않는다(테스트 출력이 지저분해지는 것을 막는다)."""
                 pass
 
         srv = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -183,6 +198,7 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual((bad["up"], bad["http_status"]), (0.0, 500.0))
 
     def test_http_이외_스킴은_거부(self):
+        """file:// 주소는 요청하지 않고 up=0 으로 처리하는지 검증한다(내부 파일 읽기 시도 차단)."""
         # file:// 스킴은 서버 내부 파일을 읽는 데 악용될 수 있어, 호출하지 않고 up=0 으로 처리되어야 한다(보안).
         self.assertEqual({s.name: s.value for s in check_http("file:///etc/passwd")}["up"], 0.0)
 
@@ -191,6 +207,7 @@ class AssetTest(unittest.TestCase):
     """설정에서 감시 대상(자산) 목록이 올바른 이름 규칙으로 만들어지는지 검증한다."""
 
     def test_설정에서_자산_목록_생성(self):
+        """config 로부터 (target, kind, 설명) 목록이 만들어지고 target 이름 규칙(local, tcp:호스트:포트, dns:도메인)이 맞는지 검증한다."""
         cfg = {"checks": [{"type": "tcp", "host": "h", "port": 1}, {"type": "dns", "host": "d"}]}
         # server 항목이 없으면 기본값(True)이라 "local" 이 맨 앞에 들어간다. a[0] 은 각 자산의 target(첫 번째 칸).
         self.assertEqual([a[0] for a in list_assets(cfg)], ["local", "tcp:h:1", "dns:d"])
@@ -200,6 +217,7 @@ class StorageTest(unittest.TestCase):
     """보관기간 삭제(purge_older_than)가 오래된 측정값만 지우는지 검증한다."""
 
     def test_오래된_측정값만_삭제(self):
+        """보관기간(7일)보다 오래된 측정값만 삭제되고 최근 값은 남는지 검증한다."""
         import time
         with tempfile.TemporaryDirectory() as d:
             st = Storage(os.path.join(d, "t.db"))
@@ -239,6 +257,7 @@ class WebApiTest(unittest.TestCase):
     """저장소 + 웹 서버를 실제로 띄워 JSON API 와 오류 처리(400/404)를 검증한다."""
 
     def test_api_응답(self):
+        """임시 DB 와 실제 웹 서버를 띄워 각 API 의 JSON 응답, 400/404 오류 처리, 대시보드 HTML 제공을 검증한다."""
         # TemporaryDirectory: with 블록이 끝나면 폴더와 그 안의 DB 파일을 자동 삭제한다(실제 miniwatch.db 보호).
         with tempfile.TemporaryDirectory() as d:
             st = Storage(os.path.join(d, "t.db"))

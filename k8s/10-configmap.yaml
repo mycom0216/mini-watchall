@@ -10,6 +10,11 @@ kind: ConfigMap
 metadata:
   name: miniwatch-config
   namespace: miniwatch
+# [아래 config.json 키 설명] (JSON 안에는 주석을 쓸 수 없어서 여기에 적는다. 자세한 설명은 miniwatch/__main__.py 상단 참고)
+#   interval_sec   : 수집 주기(초)           retention_days : 측정값 보관 일수
+#   server.enabled : 이 컨테이너의 CPU/메모리/디스크 측정 여부(호스트가 아니라 "컨테이너가 보는 값"이다)
+#   checks         : 점검 대상 목록(tcp/http/dns)
+#   rules          : 알림 규칙. op 는 > >= < <= == 만 허용, for_count 는 연속 위반 횟수, threshold 는 임계값(예시값)
 data:
   # "|" = 아래 들여쓴 줄들을 줄바꿈까지 그대로 하나의 문자열로 받는다(여기서는 JSON 파일 내용 전체).
   config.json: |

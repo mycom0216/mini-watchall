@@ -51,6 +51,7 @@ def check_python() -> None:
 
 
 def check_os() -> None:
+    """운영체제가 검증 대상(Windows/Linux)인지 점검한다. 그 외 OS 는 FAIL 이 아니라 WARN 으로 알린다."""
     # OS 별로 지원 여부가 다르면 여기서 안내한다. 이 프로젝트는 Windows/Linux 에서 검증 대상.
     # (macOS 등은 동작할 수도 있지만 검증하지 않았으므로 FAIL 이 아니라 WARN 으로 "주의"만 준다.)
     report("PASS" if platform.system() in ("Windows", "Linux") else "WARN",

@@ -2,9 +2,10 @@
 # (secret.example.yaml 은 일부러 제외했다 — 비밀값은 별도 명령으로 만든다)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# resources: 적용할 파일 목록. 번호(00,10,20...)는 "사람이 읽는 순서"를 위한 것이다(쿠버네티스는 알아서 순서를 맞춘다).
 resources:
-  - 00-namespace.yaml
-  - 10-configmap.yaml
-  - 20-deployment.yaml
-  - 30-service.yaml
-  - 40-networkpolicy.yaml
+  - 00-namespace.yaml      # 자원들을 담을 네임스페이스(폴더)
+  - 10-configmap.yaml      # 점검 설정(config.json)
+  - 20-deployment.yaml     # 앱 실행 선언(Pod 1개 유지, 보안 설정, probe)
+  - 30-service.yaml        # Pod 앞의 고정 접속 주소(클러스터 내부 전용)
+  - 40-networkpolicy.yaml  # 통신 제한(보안)

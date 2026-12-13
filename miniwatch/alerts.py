@@ -76,6 +76,7 @@ class AlertEngine:
     """규칙 평가 상태를 기억하는 엔진. 프로세스 메모리에만 상태를 두므로 재시작하면 상태가 초기화된다(한계)."""
 
     def __init__(self, rules: list[Rule]):
+        """규칙 목록을 받아 검증하고, 연속 위반 횟수(_streak)와 현재 FIRING 집합(_firing)을 빈 상태로 시작한다."""
         # 잘못된 연산자는 "실행 중 한참 뒤"가 아니라 "시작하자마자" 실패하게 해서 설정 실수를 빨리 발견한다.
         for r in rules:
             if r.op not in _OPS:

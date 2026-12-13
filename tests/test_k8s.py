@@ -39,7 +39,9 @@ def load_all() -> dict:
 
 @unittest.skipIf(yaml is None, "PyYAML 이 없어 건너뜀(pip install pyyaml)")
 class ManifestTest(unittest.TestCase):
+    """k8s/*.yaml 의 구조를 검사하는 테스트 모음(실제 클러스터 배포 검증은 아님)."""
     def test_자원끼리_이름과_라벨이_일치(self):
+        """Deployment·Service·NetworkPolicy 가 같은 라벨의 Pod 를 가리키고, 포트 이름·볼륨·ConfigMap·네임스페이스가 서로 일치하는지 검증한다(이름이 어긋나면 쿠버네티스가 거부하거나 연결이 안 된다)."""
         d = load_all()
         self.assertEqual(set(d), {"Namespace", "ConfigMap", "Deployment", "Service", "NetworkPolicy"})
         dep, svc = d["Deployment"], d["Service"]
@@ -62,6 +64,7 @@ class ManifestTest(unittest.TestCase):
             self.assertEqual(d[kind]["metadata"]["namespace"], ns)
 
     def test_보안_설정과_probe가_빠지지_않음(self):
+        """비 root 실행, 읽기 전용 파일시스템, 권한 상승 금지, capabilities 제거, /healthz probe, 자원 제한, replicas 1, Dockerfile UID 일치가 유지되는지 검증한다."""
         dep = load_all()["Deployment"]
         pod = dep["spec"]["template"]["spec"]
         c = pod["containers"][0]
@@ -78,6 +81,7 @@ class ManifestTest(unittest.TestCase):
             self.assertIn("-u %d" % pod["securityContext"]["runAsUser"], f.read())
 
     def test_설정맵의_config는_앱이_읽을_수_있고_비밀값은_없다(self):
+        """ConfigMap 안의 config.json 이 올바른 JSON 이고 앱의 규칙 파서가 받아들이는지, 비밀값이 없는지, kustomization 이 가리키는 파일이 모두 있는지 검증한다."""
         cm = load_all()["ConfigMap"]
         cfg = json.loads(cm["data"]["config.json"])        # JSON 문법 검증
         AlertEngine(rules_from_config(cfg))                # 앱의 규칙 파서가 그대로 받아들이는지(허용 연산자 등)
@@ -98,7 +102,9 @@ BASH = shutil.which("bash")
 
 @unittest.skipIf(BASH is None or "system32" in BASH.lower(), "사용할 수 있는 bash 가 없어 건너뜀(WSL 런처는 제외)")
 class ShellSyntaxTest(unittest.TestCase):
+    """Bash 스크립트의 문법·줄바꿈을 검사하는 테스트 모음."""
     def test_bash_스크립트_문법(self):
+        """scripts/linux/*.sh 가 문법 오류가 없고 CRLF 줄바꿈이 섞이지 않았는지 검증한다(bash -n 은 실행하지 않고 문법만 검사)."""
         scripts = glob.glob(os.path.join(ROOT, "scripts", "linux", "*.sh"))
         self.assertTrue(scripts)
         for s in scripts:

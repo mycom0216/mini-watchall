@@ -48,6 +48,7 @@ def make_handler(storage: Storage):
     http.server 는 요청마다 Handler 객체를 새로 만들기 때문에, 이렇게 해야 storage 를 넘겨줄 방법이 생긴다.
     """
     class Handler(BaseHTTPRequestHandler):
+        """HTTP 요청 한 건을 처리하는 클래스. GET 요청만 지원하고 모든 API 는 읽기 전용이다."""
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             """공통 응답 보내기. code=상태코드, body=본문(bytes), ctype=본문 종류(Content-Type). 보안 헤더를 항상 붙인다."""
             self.send_response(code)
