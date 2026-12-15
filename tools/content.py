@@ -319,7 +319,9 @@ def portfolio():
             ], [18, 42, 40]),
         ]},
         {"title": "4. 결과와 검증", "blocks": [
-            ("bul", ["검증은 테스트·CI 결과 표에 실행 환경과 제한사항을 함께 기록합니다. 실제 로컬 TCP/HTTP 서버에서 포트 열림·닫힘, HTTP 200·500 응답을 확인합니다.",
+            ("bul", ["로컬 Windows Python 3.14에서 unittest 23개를 실행해 22개 통과, 1개 Bash 문법 검사는 Bash 미설치로 건너뛰었습니다.",
+                     "GitHub Actions 코드 커밋 1ca7816 (run #6): Python 3.10~3.14 테스트, Bash, Docker, kind 배포·헬스체크·보안·NetworkPolicy 작업이 모두 통과했습니다. https://github.com/mycom0216/mini-watchall/actions/runs/49626310394",
+                     "실제 로컬 TCP/HTTP 서버에서 포트 열림·닫힘, HTTP 200·500 응답을 확인했습니다.",
                      "장애 3종 실제 재현: ① 서비스 중단 → service-down FIRING → 복구 RESOLVED ② 응답 1초 지연 → slow-response FIRING ③ CPU 100% → high-cpu FIRING → 부하 종료 후 RESOLVED.",
                      "수집 주기를 2초로 줄여 재현했고, 실제 설정(10초)에서는 발생까지 시간이 더 걸립니다. 재현은 localhost 기준입니다."]),
         ]},
@@ -457,8 +459,8 @@ def presentation():
             ], [31, 42, 27]),
         ]},
         {"title": "6. 검증 근거", "blocks": [
-            ("bul", ["로컬 테스트: python -m unittest discover -v. 최종 테스트 수와 Windows에서 생략한 항목은 빌드 시점 결과를 기록합니다.",
-                     "최근 기준 CI 실행(기존 커밋): Python 3.10~3.14, Bash 정적·실행 점검, Docker 인증 확인, kind 배포·헬스체크·NetworkPolicy 대조 확인이 통과했습니다.",
+            ("bul", ["로컬 Windows Python 3.14: unittest 23개 실행, 22개 통과. Bash가 설치되지 않아 Bash 문법 테스트 1개는 건너뛰었습니다.",
+                     "GitHub Actions 코드 커밋 1ca7816 (run #6): Python 3.10~3.14, Bash, Docker, kind 배포·헬스체크·보안·NetworkPolicy 작업이 모두 통과했습니다. https://github.com/mycom0216/mini-watchall/actions/runs/49626310394",
                      "장애 시나리오: 로컬 포트 중단·복구, 응답 지연, CPU 과부하를 대상으로 FIRING/RESOLVED 동작을 확인했습니다."]),
         ]},
         {"title": "7. 공식 제품 소개와 프로젝트 범위", "blocks": [

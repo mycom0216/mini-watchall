@@ -199,6 +199,8 @@ python -m unittest discover -s tests -t . -v
 
 개발 PC(Windows)에 없는 환경을 보완하려고 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 이 push 때마다 GitHub 의 리눅스 서버에서 아래를 실행합니다. 결과는 저장소의 **Actions** 탭에서 볼 수 있습니다.
 
+코드 커밋 [`1ca7816`](https://github.com/mycom0216/mini-watchall/commit/1ca7816892837b614a483bae1deb8953efcbfa88)의 [CI 실행 #6](https://github.com/mycom0216/mini-watchall/actions/runs/49626310394)은 Python 3.10~3.14 테스트, Bash, Docker, kind 배포·헬스체크·보안·NetworkPolicy 작업이 모두 통과했습니다. 로컬 Windows Python 3.14 테스트는 23개 실행, 22개 통과, Bash 미설치로 1개 건너뜀입니다.
+
 | 작업 | 실제로 하는 일 |
 |---|---|
 | tests (3.10~3.14) | unittest 전체를 Python 5개 버전에서 실행 |
