@@ -89,7 +89,9 @@ class ManifestTest(unittest.TestCase):
         cm = load_all()["ConfigMap"]
         cfg = json.loads(cm["data"]["config.json"])        # JSON 문법 검증
         AlertEngine(rules_from_config(cfg))                # 앱의 규칙 파서가 그대로 받아들이는지(허용 연산자 등)
-        text = open(os.path.join(K8S, "10-configmap.yaml"), encoding="utf-8").read()
+        # with 블록이 끝나면 파일을 닫아 테스트 중 파일 핸들이 남지 않게 한다.
+        with open(os.path.join(K8S, "10-configmap.yaml"), encoding="utf-8") as f:
+            text = f.read()
         self.assertNotRegex(text, r"hooks\.slack\.com|password|token", "ConfigMap 에 비밀값이 있으면 안 된다")
         # kustomization 이 가리키는 파일이 모두 존재하고, 예시 Secret 은 포함되지 않는지
         with open(os.path.join(K8S, "kustomization.yaml"), encoding="utf-8") as f:

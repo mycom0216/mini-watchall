@@ -294,22 +294,36 @@ def render_pptx(doc: dict, path: str, images: dict) -> None:
                 total_w = 12.3   # 표 전체 폭(인치): 슬라이드 13.333 - 좌우 여백
                 col_w = [total_w * w / tot for w in widths]   # 열 너비 비율대로 인치 계산
                 size = 11
-                # 줄 수 예산(≈ 슬라이드 한 장에 들어가는 줄)으로 행을 나눈다.
-                chunks, cur, used = [], [], 0   # chunks = 슬라이드 한 장에 들어갈 행 묶음들, cur = 지금 모으는 묶음, used = 쓴 줄 수
+                # 셀 줄 수를 높이(인치)로 바꾸어 행 묶음을 나눈다.
+                # 이전 구현은 표 전체 높이를 0.4인치로 고정해 행마다 글이 잘릴 수 있었다.
+                # 제목 띠 아래부터 바닥 여백 전까지 표 본문이 차지할 수 있는 높이는 약 5.65인치다.
+                chunks, cur, used = [], [], 0.0
+                chunk_heights, row_heights = [], []
+                max_table_body_height = 5.65
                 for r in rows:
                     ln = max(_lines(c, col_w[j], size) for j, c in enumerate(r))   # 한 행의 높이 = 그 행에서 가장 많이 줄바꿈되는 칸의 줄 수
-                    if cur and used + ln > 22:   # 22줄을 넘기면 지금 묶음을 마감하고 새 묶음 시작
+                    row_height = max(0.34, ln * 0.21 + 0.12)  # 11pt 글자 줄 간격과 셀 안쪽 여백을 포함해 최소 높이를 확보한다.
+                    if cur and used + row_height > max_table_body_height:  # 공간을 넘기기 전에 현재 묶음을 새 슬라이드로 보낸다.
                         chunks.append(cur)
-                        cur, used = [], 0
+                        chunk_heights.append(row_heights)
+                        cur, used, row_heights = [], 0.0, []
                     cur.append(r)
-                    used += ln
+                    row_heights.append(row_height)
+                    used += row_height
                 if cur:
                     chunks.append(cur)
+                    chunk_heights.append(row_heights)
                 for n, chunk in enumerate(chunks):
                     # 표가 여러 슬라이드로 나뉘면 제목에 (1/3) 같은 번호를 붙인다
                     s = _slide(prs, sec["title"] + (f" ({n + 1}/{len(chunks)})" if len(chunks) > 1 else ""))
-                    shp = s.shapes.add_table(len(chunk) + 1, len(head), Inches(0.5), Inches(1.15), Inches(total_w), Inches(0.4))   # +1 = 머리글 행
+                    header_height = 0.42
+                    row_height_list = chunk_heights[n]
+                    table_height = header_height + sum(row_height_list)
+                    shp = s.shapes.add_table(len(chunk) + 1, len(head), Inches(0.5), Inches(1.15), Inches(total_w), Inches(table_height))   # +1 = 머리글 행
                     tbl = shp.table
+                    tbl.rows[0].height = Inches(header_height)
+                    for ri, row_height in enumerate(row_height_list, 1):
+                        tbl.rows[ri].height = Inches(row_height)  # 셀 안 글줄 수에 맞춰 각 행을 늘려 본문이 잘리지 않게 한다.
                     for j, w in enumerate(col_w):
                         tbl.columns[j].width = Inches(w)
                     for j, h in enumerate(head):   # 머리글 행: 진한 배경 + 흰 굵은 글씨

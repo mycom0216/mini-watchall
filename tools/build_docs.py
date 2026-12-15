@@ -1,6 +1,6 @@
 """문서 일괄 생성 스크립트.  실행: python tools/build_docs.py
 
-[이 파일이 하는 일] 다이어그램 PNG 를 그리고, 문서 5종을 PDF·PPTX 로 docs/deliverables/ 에 저장한다.
+[이 파일이 하는 일] 다이어그램 PNG 를 그리고, 문서 7종을 PDF·PPTX 로 docs/deliverables/ 에 저장한다.
 [입력] tools/content.py 의 문서 내용, tools/diagrams.py 의 그림
 [출력] docs/deliverables/*.pdf, *.pptx (총 10개), docs/deliverables/img/*.png
 필요 패키지: reportlab, python-pptx, matplotlib, pillow (tools/requirements-docs.txt)
@@ -19,7 +19,7 @@ import sys  # import 검색 경로(sys.path)를 다루기 위해 사용
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tools 폴더를 import 경로에 추가
 
 # 위에서 경로를 추가한 "뒤에" import 해야 하므로 파일 맨 위가 아닌 여기에 있다. noqa: E402 = 그 위치 경고를 무시하라는 표시.
-import content  # noqa: E402  # 문서 5종의 내용(dict)
+import content  # noqa: E402  # 제출 문서 7종의 내용(dict)
 import diagrams  # noqa: E402  # 그림 그리기
 import render  # noqa: E402  # PDF·PPTX 변환
 
@@ -28,7 +28,7 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "de
 
 
 def main() -> None:
-    """그림을 먼저 그리고, 문서마다 PDF 와 PPTX 를 한 쌍씩 만든다."""
+    """그림을 먼저 그리고, 문서 7종을 각각 PDF 와 PPTX 한 쌍으로 만든다."""
     os.makedirs(OUT, exist_ok=True)   # 저장 폴더가 없으면 만든다(있어도 오류 없음)
     img_dir = os.path.join(OUT, "img")
     paths = diagrams.build_all(img_dir)   # 그림 5장을 그려 {이름: 파일경로} 를 받는다

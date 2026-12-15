@@ -1,4 +1,4 @@
-"""자동 테스트(총 19개). [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
+"""자동 테스트. [입력] 없음(자체 임시 서버/DB 사용) [출력] unittest 결과
 [연결] miniwatch 의 alerts/collectors/storage/webapp 전부. 포트는 OS 배정으로 충돌을 피하고,
 임시 DB 는 테스트 후 삭제되어 실제 miniwatch.db 에 영향이 없다.
 실행: python -m unittest discover -s tests -v
@@ -17,6 +17,7 @@
 """
 import http.server  # 수집기 HTTP 테스트에서 "응답 코드를 마음대로 정하는" 가짜 웹 서버를 만들 때 사용
 import json  # API 응답(JSON 텍스트)을 파이썬 객체로 읽을 때 사용
+import math  # 설정 검증 테스트에서 NaN/무한대를 만들 때 사용
 import os  # 임시 폴더 안의 DB 파일 경로를 만들 때(os.path.join) 사용
 import socket  # TCP 포트를 직접 열고 닫아 UP/DOWN 상태를 재현하려고 사용
 import tempfile  # 테스트가 끝나면 자동 삭제되는 임시 폴더 생성(실제 DB 보호)
@@ -27,6 +28,7 @@ import urllib.request  # 테스트용 HTTP 클라이언트(우리 API 에 요청
 
 from miniwatch.alerts import AlertEngine, Event, Rule, send_webhook  # 테스트 대상: 알림 엔진과 규칙
 from miniwatch.collectors import Sample, check_http, check_tcp, collect_server, list_assets  # 테스트 대상: 수집기들
+from miniwatch.__main__ import runtime_settings  # 실행 주기·보관기간 입력 검증
 from miniwatch.storage import Storage  # 테스트 대상: DB 저장소
 from miniwatch.webapp import create_server  # 테스트 대상: 웹 서버
 
@@ -269,11 +271,22 @@ class WebApiTest(unittest.TestCase):
             try:
                 def get(p):
                     """경로 p 로 GET 요청을 보내고 응답 JSON 을 파이썬 객체로 돌려주는 도우미."""
-                    return json.load(urllib.request.urlopen(base + p))
+                    # with 블록을 나가면 정상 응답 스트림을 닫아, 테스트 실행 중 소켓/파일 핸들이 쌓이지 않게 한다.
+                    with urllib.request.urlopen(base + p) as response:
+                        return json.load(response)
 
                 self.assertEqual(get("/api/latest")[0]["value"], 12.5)
                 self.assertEqual(get("/api/alerts")[0]["state"], "FIRING")
                 self.assertEqual(len(get("/api/series?target=local&name=cpu_percent")), 1)
+                # 시간 범위는 양의 유한 숫자만 허용한다. 잘못된 값은 SQL 조회까지 전달하지 않는다.
+                for invalid_minutes in ("0", "-1", "nan", "inf"):
+                    with self.subTest(minutes=invalid_minutes):
+                        with self.assertRaises(urllib.error.HTTPError) as invalid:
+                            urllib.request.urlopen(
+                                base + f"/api/series?target=local&name=cpu_percent&minutes={invalid_minutes}"
+                            )
+                        self.assertEqual(invalid.exception.code, 400)
+                        invalid.exception.close()
                 st.sync_assets([("local", "server", "x")])
                 st.sync_assets([("local", "server", "y")])   # 재등록해도 중복되지 않고 설명만 갱신
                 st.save_inspections("r1", [("Python 버전", "PASS", "3.14")])
@@ -283,17 +296,39 @@ class WebApiTest(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/api/series")   # 필수 파라미터 누락
                 self.assertEqual(cm.exception.code, 400)
+                cm.exception.close()  # HTTPError 도 응답 스트림이므로 검증 후 명시적으로 닫는다.
                 # 경로 조작(path traversal, ../ 로 상위 폴더 파일을 읽으려는 공격)은 404 로 막혀야 한다.
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(base + "/../../etc/passwd")
                 self.assertEqual(cm.exception.code, 404)
-                html = urllib.request.urlopen(base + "/").read()
+                cm.exception.close()
+                with urllib.request.urlopen(base + "/") as response:
+                    html = response.read()
                 self.assertIn(b"mini-watchall", html)
                 # 스크립트 블록 안(주석 포함)에 닫는 태그가 또 있으면 브라우저가 스크립트를 중간에 끝내 화면이 비게 된다.
                 self.assertEqual(html.lower().count(b"</script>"), 1)
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class WebApiAndRuntimeTest(unittest.TestCase):
+    """웹 API 경계와 실행 설정을 함께 확인해 잘못된 입력이 운영 오류로 이어지지 않게 한다."""
+
+    def test_기본값과_양수_설정(self):
+        self.assertEqual(runtime_settings({}), (10.0, 7.0))
+        self.assertEqual(runtime_settings({"interval_sec": "2.5", "retention_days": 30}), (2.5, 30.0))
+
+    def test_잘못된_설정값_거부(self):
+        for key in ("interval_sec", "retention_days"):
+            for value in (0, -1, True, "invalid", math.nan, math.inf):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(ValueError):
+                        runtime_settings({key: value})
+
+    def test_최상위_값은_객체여야_함(self):
+        with self.assertRaises(ValueError):
+            runtime_settings([])
 
     def test_basic_인증(self):
         """auth 를 켜면 /healthz 외 경로는 인증이 없거나 틀리면 401, 맞으면 200 이고, 끄면(기본) 인증 없이 열리는지 검증한다."""
@@ -315,9 +350,14 @@ class WebApiTest(unittest.TestCase):
                     if header:
                         req.add_header("Authorization", header)
                     try:
-                        return urllib.request.urlopen(req).status
+                        # 성공 응답도 with 블록 종료 시 연결 스트림을 닫아 다음 테스트에 핸들이 남지 않게 한다.
+                        with urllib.request.urlopen(req) as response:
+                            return response.status
                     except urllib.error.HTTPError as e:
-                        return e.code
+                        try:
+                            return e.code
+                        finally:
+                            e.close()  # 401 응답도 예외 객체에 본문 스트림을 들고 있어 닫아 준다.
 
                 self.assertEqual(status("/healthz"), 200)                          # probe 용: 인증 없이 열림
                 self.assertEqual(status("/api/latest"), 401)                       # 헤더 없음
@@ -331,7 +371,10 @@ class WebApiTest(unittest.TestCase):
                 try:
                     urllib.request.urlopen(base + "/")
                 except urllib.error.HTTPError as e:
-                    self.assertIn("Basic", e.headers.get("WWW-Authenticate", ""))
+                    try:
+                        self.assertIn("Basic", e.headers.get("WWW-Authenticate", ""))
+                    finally:
+                        e.close()
             finally:
                 server.shutdown()
                 server.server_close()

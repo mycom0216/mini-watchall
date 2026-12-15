@@ -29,6 +29,7 @@ from __future__ import annotations
 import base64  # Basic 인증 헤더("Authorization: Basic <base64>")의 값을 원래 "아이디:비밀번호" 로 되돌리는 데 쓴다.
 import hmac  # compare_digest: 비밀번호를 "걸린 시간이 같은" 방식으로 비교해, 응답 시간으로 비밀번호를 추측하는 공격(타이밍 공격)을 막는다.
 import json  # 파이썬 dict/list 를 JSON 문자열로 바꿔(dumps) API 응답 본문을 만든다.
+import math  # NaN·무한대 요청값을 거부해 잘못된 시계열 조회 시간을 막는다.
 # BaseHTTPRequestHandler = 요청 한 건을 처리하는 클래스의 부모(do_GET 등을 우리가 채운다).
 # ThreadingHTTPServer    = 요청마다 별도 스레드를 만들어 동시에 여러 접속을 처리하는 서버(한 요청이 느려도 다른 요청이 안 막힘).
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -118,11 +119,15 @@ def make_handler(storage: Storage, auth: str | None = None):
                 try:
                     target = q["target"][0]  # 첫 번째 값만 사용. 키가 없으면 KeyError
                     name = q["name"][0]
-                    # 1440 = 24시간 × 60분. 너무 큰 값으로 DB 를 크게 훑는(서비스 거부, DoS) 요청을 막는 상한.
-                    minutes = min(float(q.get("minutes", ["30"])[0]), 1440)  # 최대 24시간으로 제한
+                    requested_minutes = float(q.get("minutes", ["30"])[0])
+                    # 1440 = 24시간 × 60분. 지나치게 큰 조회가 DB 를 오래 훑지 않게 상한을 둔다.
+                    # NaN/무한대/0/음수는 유효한 시간 범위가 아니므로 SQL 조회 전에 거부한다.
+                    if not math.isfinite(requested_minutes) or requested_minutes <= 0:
+                        raise ValueError("minutes 는 0보다 큰 유한한 숫자여야 합니다")
+                    minutes = min(requested_minutes, 1440)
                 except (KeyError, ValueError):
-                    # 400 = Bad Request(요청이 잘못됨). 필수 값 누락(KeyError)이나 숫자가 아닌 minutes(ValueError)일 때.
-                    return self._json({"error": "target, name 필수 / minutes 는 숫자"}, 400)
+                    # 잘못된 파라미터를 DB 계층에 넘기지 않고 400 으로 돌려준다.
+                    return self._json({"error": "target, name 필수 / minutes 는 0보다 큰 유한한 숫자"}, 400)
                 self._json(storage.series(target, name, minutes))
             else:
                 # 404 = Not Found. 허용 목록에 없는 모든 경로(예: "/../../etc/passwd")는 파일을 열지 않고 그냥 404 로 답한다.

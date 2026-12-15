@@ -26,9 +26,10 @@ from __future__ import annotations
 import argparse  # 명령행 옵션(--config 등)을 해석하는 표준 모듈. 사용자가 실행할 때 값을 바꿀 수 있게 한다.
 import json  # config.json 같은 JSON 텍스트를 파이썬 dict/list 로 바꾸는 모듈. 설정 파일 읽기에 쓴다.
 import logging  # print 보다 체계적인 로그 모듈. 시각·수준(INFO/WARNING)을 붙여 운영 중 상황을 기록한다.
+import math  # NaN/무한대 설정값을 거부해 비교·대기 계산이 예측 불가능해지는 것을 막는다.
 import os  # 운영체제 기능 모듈. 여기서는 환경변수(MINIWATCH_WEBHOOK_URL)를 읽는 데 쓴다.
 import threading  # 스레드 = 한 프로그램 안에서 동시에 도는 작업 흐름. 수집 루프와 웹 서버를 동시에 돌리려고 쓴다.
-import time  # 현재 시각(time.time)과 경과 시간 계산용. 수집 주기를 일정하게 맞추는 데 쓴다.
+import time  # 시스템 시각과 독립적인 경과 시간(time.monotonic)을 계산해 수집 간격을 맞춘다.
 
 from .alerts import AlertEngine, rules_from_config, send_webhook  # 알림 규칙 평가·웹훅 전송
 from .collectors import list_assets, run_checks  # 감시 대상 목록 생성, 점검 1회 수행
@@ -37,6 +38,31 @@ from .webapp import create_server  # 웹 대시보드/API 서버 생성
 
 # 이름이 "miniwatch" 인 로거. 같은 이름으로 어디서든 불러 쓰면 같은 설정(형식·수준)을 공유한다.
 log = logging.getLogger("miniwatch")
+
+
+def runtime_settings(config: dict) -> tuple[float, float]:
+    """실행에 필요한 주기와 보관 기간을 읽고, 안전한 양수 실수인지 확인한다.
+
+    잘못된 수집 주기(0·음수)는 CPU 를 계속 쓰는 바쁜 반복을 만들 수 있고,
+    잘못된 보관 기간은 모든 이력을 지우거나 정리 작업을 실패시킬 수 있다.
+    bool 은 파이썬에서 숫자의 하위 타입이므로 True/False 도 별도로 거부한다.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("설정 파일 최상위 값은 JSON 객체여야 합니다.")
+
+    def positive_finite(key: str, default: float) -> float:
+        raw = config.get(key, default)
+        if isinstance(raw, bool):
+            raise ValueError(f"{key} 값은 0보다 큰 유한한 숫자여야 합니다.")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} 값은 0보다 큰 유한한 숫자여야 합니다.") from exc
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{key} 값은 0보다 큰 유한한 숫자여야 합니다.")
+        return value
+
+    return positive_finite("interval_sec", 10), positive_finite("retention_days", 7)
 
 
 def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인이 끝나면 함께 종료된다
@@ -54,11 +80,12 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
     # 웹훅(webhook) = 사건이 생기면 서버가 지정된 URL 로 HTTP 요청을 보내 알려 주는 방식(Slack 알림 등).
     webhook = os.environ.get("MINIWATCH_WEBHOOK_URL", "")
     # .get(키, 기본값): 설정에 interval_sec 가 없으면 10초. 10초는 "장애를 늦지 않게 보되 PC 에 부담이 적은" 절충값.
-    interval = float(config.get("interval_sec", 10))
-    last_purge = 0.0  # 마지막으로 오래된 데이터를 지운 시각(0 = 아직 안 지움 → 첫 주기에 바로 정리)
+    interval, retention_days = runtime_settings(config)
+    last_purge: float | None = None  # 처음에는 None 으로 두어 운영체제별 monotonic 기준점에 상관없이 첫 주기에 정리한다.
 
     while not stop.is_set():
-        started = time.time()
+        # monotonic 시계는 사용자가 시스템 시각을 바꿔도 뒤로 점프하지 않아, 대기 시간 계산에 안전하다.
+        started = time.monotonic()
         try:
             samples = run_checks(config)
             storage.save_samples(samples)
@@ -69,15 +96,15 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
                 if webhook:
                     send_webhook(webhook, ev)
             # 3600초 = 1시간. 정리는 DB 를 훑는 무거운 작업이라 매 주기가 아니라 가끔만 한다.
-            if started - last_purge > 3600:  # 1시간에 한 번 오래된 데이터 정리
-                storage.purge_older_than(float(config.get("retention_days", 7)))
+            if last_purge is None or started - last_purge > 3600:  # 시작 직후 한 번, 그 뒤로 1시간마다 정리
+                storage.purge_older_than(retention_days)
                 last_purge = started
         except Exception:  # noqa: BLE001  한 번의 오류로 수집 루프 전체가 죽지 않게 한다
             log.exception("수집 주기 중 오류 (다음 주기에 재시도)")
         # 점검에 걸린 시간만큼 빼서 주기를 일정하게 유지. wait 는 종료 신호에 즉시 반응한다.
         # (time.sleep 은 신호가 와도 끝까지 자지만, Event.wait 는 set() 되는 즉시 깨어난다.)
         # max(0.0, ...) = 점검이 주기보다 오래 걸려 음수가 되면 0 으로 바꿔 에러를 막는다.
-        stop.wait(max(0.0, interval - (time.time() - started)))
+        stop.wait(max(0.0, interval - (time.monotonic() - started)))
 
 
 def main() -> None:
@@ -96,6 +123,11 @@ def main() -> None:
     # encoding="utf-8": 한글이 깨지지 않도록 인코딩을 명시한다(Windows 기본값은 cp949 일 수 있다).
     with open(args.config, encoding="utf-8") as f:
         config = json.load(f)
+    # 설정이 잘못되었으면 수집 스레드나 DB 를 시작하기 전에 명확한 오류로 종료한다.
+    try:
+        runtime_settings(config)
+    except ValueError as exc:
+        raise SystemExit(f"잘못된 설정: {exc}") from exc
 
     storage = Storage(args.db)
     storage.sync_assets(list_assets(config))  # 감시 대상(자산)을 DB 에 등록
