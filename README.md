@@ -2,7 +2,7 @@
 
 > 서버 자원과 네트워크 상태를 수집하고, 임계치 초과를 알림·웹 대시보드로 전달하는 학습용 모니터링 프로젝트입니다.
 > 사용자가 지정한 와치텍의 모니터링·관제 관련 직무를 참고해 분석·기획·요구사항·ERD·순서도·발표자료를 함께 정리했습니다.
-> 2026-12-16 확인 시 와치텍 공식 채용 페이지에는 진행 중인 공고가 없고 인재풀 등록 안내만 표시됩니다. 특정 직무의 자격요건·지원 이메일은 확인되지 않았으므로 공고가 올라오면 제출처를 다시 확인해야 합니다.
+> 사용자가 제공한 2026-12-09 와치텍 IT 엔지니어 채용안내 기준으로 지원 자료를 정리했습니다. 안내서에는 2026-12-11~21 접수와 교육기관을 통한 이메일 제출이 적혀 있지만, 직접 수신 이메일 주소는 표시되지 않습니다. 최종 접수 주소와 제출물은 교육기관 안내로 확인해야 합니다.
 > 공식 네트워크 모니터링 소개: [와치텍 네트워크 모니터링](https://watchtek.co.kr/product/infra/network). 프로젝트는 TCP·HTTP·DNS 상태 점검을 제공하며, 공식 페이지의 토폴로지·트래픽 분석 기능은 구현하지 않았습니다.
 
 | 문서 | 내용 |
@@ -11,7 +11,9 @@
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 장애 3종 재현·원인 분석·대응 절차서 |
 | [docs/CUSTOMER_GUIDE.md](docs/CUSTOMER_GUIDE.md) | 비전문가용 대시보드 사용 안내 |
 | [docs/RESUME_SUMMARY.md](docs/RESUME_SUMMARY.md) | 이력서·면접용 요약 |
-| [docs/deliverables/](docs/deliverables/) | PDF·PPTX 각 7종: 요구사항분석서(개요·목차), 요구사항명세서, 순서도, 포트폴리오, 데이터정의서(ERD), 프로젝트 기획서, 발표자료 |
+| [docs/deliverables/20261216_watchtek/](docs/deliverables/20261216_watchtek/) | 최신 통합 프로젝트 문서(PDF·HWPX), 18장 발표자료(PPTX·PDF), 생성 코드와 다이어그램. HWPX는 한글 편집용 표준 문서이며 구형 HWP 바이너리는 포함하지 않음 |
+| [docs/deliverables/](docs/deliverables/) | 이전 문서 버전: PDF·PPTX 각 7종 |
+
 
 ## 1. 무엇을 하는가
 
@@ -66,7 +68,7 @@
 
 필요: Python 3.10+ (Windows 11 + 3.14 에서 개발, **GitHub Actions 의 Ubuntu 에서 3.10·3.11·3.12·3.13·3.14 모두 테스트 통과**. Windows 에서의 다른 버전, macOS 는 미검증)
 
-> **사용 언어와 이유** (2026-12-16 확인 당시 공식 채용 페이지에 진행 중 공고가 없어 언어·직무 요건은 확인되지 않았습니다. 아래는 프로젝트에서 실제 사용한 기술이며, 회사 내부 기술 스택을 뜻하지 않습니다.)
+> **사용 언어와 이유** (직무 기준은 사용자가 제공한 2026-12-09 신입 IT 엔지니어 채용안내입니다. 아래는 프로젝트에서 실제 사용한 기술이며, 회사 내부 기술 스택을 뜻하지 않습니다.)
 >
 > | 요구 분야 | 사용한 언어 | 어디에 |
 > |---|---|---|
@@ -166,7 +168,7 @@ python -m unittest discover -s tests -t . -v
 
 ## 7. 모니터링·관제 분야와 프로젝트의 연결
 
-2026-12-16 확인 당시 [와치텍 공식 채용 페이지](https://watchtek.co.kr/company/recruit/notice)에 진행 중 공고가 없었습니다. 현재 지원 직무의 자격요건이나 제출 이메일을 확인하지 못했으므로 아래 내용은 채용 요건 평가가 아니라 제품 소개와 프로젝트 범위의 비교입니다.
+직무 연결은 사용자가 제공한 2026-12-09 IT 엔지니어 채용안내의 신입 업무·기술 항목을 기준으로 작성했습니다. 안내서상 접수기간은 2026-12-11~21이며 교육기관을 통한 이메일 접수입니다. 직접 수신 주소는 안내서에 없으므로 제출 전에 교육기관 안내로 확인해야 합니다.
 
 | 공식 제품 소개 영역 | 프로젝트에 포함된 기능 | 한계 |
 |---|---|---|
@@ -199,7 +201,7 @@ python -m unittest discover -s tests -t . -v
 
 개발 PC(Windows)에 없는 환경을 보완하려고 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 이 push 때마다 GitHub 의 리눅스 서버에서 아래를 실행합니다. 결과는 저장소의 **Actions** 탭에서 볼 수 있습니다.
 
-코드 커밋 [`1ca7816`](https://github.com/mycom0216/mini-watchall/commit/1ca7816892837b614a483bae1deb8953efcbfa88)의 [CI 실행 #6](https://github.com/mycom0216/mini-watchall/actions/runs/49626310394)은 Python 3.10~3.14 테스트, Bash, Docker, kind 배포·헬스체크·보안·NetworkPolicy 작업이 모두 통과했습니다. 로컬 Windows Python 3.14 테스트는 23개 실행, 22개 통과, Bash 미설치로 1개 건너뜀입니다.
+기준 커밋 [`731e2de`](https://github.com/mycom0216/mini-watchall/commit/731e2de8df95b269bc4a520c6e5b16870f3efbe9)의 [CI 실행](https://github.com/mycom0216/mini-watchall/actions/runs/49664436874)은 `completed/success`로 확인했습니다. 테스트·컨테이너·kind 환경에서 통과한 작업만 증거로 보고, CI는 실제 고객 운영 검증과 구분합니다. 로컬 Windows Python 3.14 테스트는 23개 실행, 22개 통과, Bash 미설치로 1개 건너뜀입니다.
 
 | 작업 | 실제로 하는 일 |
 |---|---|
