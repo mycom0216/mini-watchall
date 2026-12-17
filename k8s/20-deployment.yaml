@@ -5,7 +5,8 @@
 # - replicas: 1 : 저장소가 SQLite 파일 하나이고 여러 개가 동시에 쓰면 안 되므로 1개로 고정한다(확장하려면 저장소 교체 필요).
 # - 저장 위치 /db 는 emptyDir : Pod 가 사라지면 데이터도 사라진다(학습용 단순화). 보존하려면 PersistentVolumeClaim 으로 교체.
 # - 이미지 mini-watchall:1.0 은 로컬에서 빌드해 클러스터에 넣는 것을 가정한다(README 의 쿠버네티스 절 참고).
-# [검증 상태] 실제 클러스터에 배포해 보지 못했다(kubectl/kind 없음).
+# [검증 상태] 개발 PC 에서는 클러스터에 배포해 보지 못했다. 대신 GitHub Actions 가 임시 kind 클러스터에 배포해 Pod Ready·자체 점검·
+#   NetworkPolicy 동작을 확인한다(.github/workflows/ci.yml 의 kubernetes 작업). 운영 클러스터에서는 검증하지 않았다.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

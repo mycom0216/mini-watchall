@@ -47,7 +47,8 @@ jobs:
           sleep 1
           set +e
           bash scripts/linux/server_check.sh -p 127.0.0.1:8123 -p 127.0.0.1:59999 -d localhost -c config.example.json | tee out.txt
-          echo "종료코드=$?" | tee -a out.txt
+          # 파이프의 $? 는 tee 의 종료코드라 스크립트 결과를 못 본다 → PIPESTATUS[0] 로 스크립트 자신의 종료코드를 읽는다
+          echo "종료코드=${PIPESTATUS[0]}" | tee -a out.txt
           set -e
           # 기대: 열린 포트 PASS, 닫힌 포트 WARN(스크립트 설계: 연결 실패는 경고), FAIL 이 없으므로 종료코드 0
           grep -E "PASS.*8123" out.txt

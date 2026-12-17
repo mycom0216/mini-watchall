@@ -143,7 +143,12 @@ class WebhookTest(unittest.TestCase):
             srv.server_close()
         self.assertEqual(len(got), 1)
         self.assertIn("[FIRING] service-down", got[0]["text"])
-        send_webhook("file:///etc/passwd", ev)   # 예외 없이 조용히 무시되어야 한다(전송 안 함)
+        # 위험한 스킴은 네트워크/파일 접근 자체를 시도하지 않아야 한다: urlopen 이 호출되면 실패하도록 감시한다.
+        from unittest import mock
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError("file:// 로 요청이 나갔다")) as m:
+            send_webhook("file:///etc/passwd", ev)
+            send_webhook("ftp://example.com/x", ev)
+            m.assert_not_called()
         # 연결 불가 주소여도 예외가 밖으로 새지 않아야 한다(수집 루프 보호)
         send_webhook(f"http://127.0.0.1:{free_port()}/x", ev, timeout=1)
 
@@ -601,3 +606,151 @@ class 감사후_보강테스트(unittest.TestCase):
             subprocess.run([bash, os.path.join(root, "scripts", "linux", "server_check.sh"), "-p", payload],
                            capture_output=True, timeout=60, cwd=d)
             self.assertFalse(os.path.exists(marker), "주입된 명령이 실행되었다")
+
+
+class 재검토_회귀테스트(unittest.TestCase):
+    """두 번째 독립 검토(새로 받은 저장소를 직접 실행)에서 재현된 문제들이 다시 생기지 않는지 확인한다."""
+
+    def test_http_비정상_응답도_up0으로_기록(self):
+        """HTTP 가 아닌 응답(BadStatusLine)과 공백이 든 URL 도 예외 대신 up=0 이어야 한다(예전엔 표본이 통째로 사라졌다)."""
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            c, _ = srv.accept(); c.recv(1024); c.sendall(b"garbage not http\r\n\r\n"); c.close()
+        threading.Thread(target=serve, daemon=True).start()
+        try:
+            self.assertEqual({x.name: x.value for x in check_http(f"http://127.0.0.1:{port}/")}["up"], 0.0)
+        finally:
+            srv.close()
+        self.assertEqual({x.name: x.value for x in check_http("http://127.0.0.1/a b")}["up"], 0.0)
+
+    def test_tcp_잘못된_호스트명도_up0(self):
+        """63자를 넘는 도메인 라벨은 UnicodeError 를 일으키지만 up=0 으로 기록되어야 한다."""
+        self.assertEqual({x.name: x.value for x in check_tcp("a" * 70 + ".com", 80)}["up"], 0.0)
+
+    def test_설정검증_추가_거부(self):
+        """숫자 url/name/pattern, 무한대 expect_status, 같은 로그 파일 중복, 규칙 이름 중복, 잘못된 anomaly 형식을 시작 전에 거부한다."""
+        from miniwatch.__main__ import validate_config
+        bad = [
+            {"checks": [{"type": "http", "url": 5}]},
+            {"checks": [{"type": "process", "name": 5}]},
+            {"checks": [{"type": "log", "path": "x.log", "pattern": 5}]},
+            {"checks": [{"type": "http", "url": "http://a", "expect_status": float("inf")}]},
+            {"checks": [{"type": "log", "path": "x.log", "pattern": "A"}, {"type": "log", "path": "x.log", "pattern": "B"}]},
+            {"rules": [{"name": "r", "metric": "a", "op": ">", "threshold": 1}, {"name": "r", "metric": "b", "op": ">", "threshold": 1}]},
+            {"rules": [{"name": "r", "metric": "a", "op": ">", "threshold": 1, "target_prefix": None}]},
+            {"anomaly": "x"},
+            {"anomaly": {"enabled": "false", "metrics": ["a"]}},
+        ]
+        for cfg in bad:
+            with self.assertRaises((ValueError, TypeError), msg=str(cfg)):
+                validate_config({"checks": [], "rules": [], **cfg} if "checks" not in cfg and "rules" not in cfg else cfg)
+
+    def test_로그_교체와_재생성(self):
+        """새 파일이 이전 위치보다 커도(회전) 처음부터 읽고, 사라졌다 다시 생긴 파일도 처음부터 읽으며, 잘못된 정규식은 위치를 옮기지 않는다."""
+        from miniwatch import collectors
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.log")
+            with open(path, "w") as f:
+                f.write("a\n")
+            collectors._LOG_OFFSETS.pop(path, None)
+            collectors.check_log(path, "ERR")                      # 첫 주기: 과거 건너뜀
+            os.replace(path, path + ".1")                          # 회전: 파일 교체
+            with open(path, "w") as f:
+                f.write("ERR 1\nERR 2\nERR 3\n")                  # 이전 위치(2)보다 큼
+            self.assertEqual({x.name: x.value for x in collectors.check_log(path, "ERR")}["log_matches"], 3.0)
+            os.remove(path)
+            self.assertEqual({x.name: x.value for x in collectors.check_log(path, "ERR")}["log_readable"], 0.0)
+            with open(path, "w") as f:
+                f.write("ERR new\n")
+            self.assertEqual({x.name: x.value for x in collectors.check_log(path, "ERR")}["log_matches"], 1.0)
+            before = collectors._LOG_OFFSETS[path]
+            with open(path, "a") as f:
+                f.write("x\n")
+            with self.assertRaises(Exception):
+                collectors.check_log(path, "(")
+            self.assertEqual(collectors._LOG_OFFSETS[path], before)
+
+    def test_저장소_NaN_무한대_건너뛰고_보관정리(self):
+        """NaN 이 섞여도 나머지 값은 저장되고 무한대는 저장되지 않으며, 보관기간이 지난 알림·점검 이력도 지워진다."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            st.save_samples([Sample("t", "a", math.nan), Sample("t", "b", 1.0), Sample("t", "c", math.inf)])
+            self.assertEqual([m["name"] for m in st.latest()], ["b"])
+            self.assertIn("age_sec", st.latest()[0])
+            old = time.time() - 10 * 86400
+            st.save_alert("r", "t", "FIRING", "info", "m", ts=old)
+            st.save_inspections("run", [("i", "PASS", "d")], ts=old)
+            st.purge_older_than(7)
+            self.assertEqual(st.recent_alerts(), [])
+            self.assertEqual(st.recent_inspections(), [])
+
+    def test_가용률_진행중_장애는_복구시간에서_제외(self):
+        """지금도 다운인 장애는 평균 복구 시간에 섞이지 않고, 다운타임은 지금까지로 센다."""
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            now = time.time()
+            for i, v in enumerate([1, 0, 0, 1, 1, 0, 0]):   # 장애 2회: 앞의 것은 복구됨, 뒤의 것은 진행 중
+                st.save_samples([Sample("x", "up", float(v))], ts=now - 70 + i * 10)
+            r = st.availability(1)[0]
+            self.assertEqual(r["incidents"], 2)
+            self.assertEqual(r["mttr_sec"], 20.0)                # 복구된 장애 1건(20초)만
+            self.assertGreater(r["downtime_sec"], 20.0)          # 진행 중인 장애가 더해졌다
+
+    def test_웹_타임아웃_기본인증_대소문자(self):
+        """핸들러에 소켓 타임아웃이 있고, 'basic'(소문자) 인증 방식도 받아들이며, 수집이 멈춘 값은 /metrics 에서 빠진다."""
+        import base64
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            st.save_samples([Sample("old", "up", 1.0)], ts=time.time() - 3600)
+            st.save_samples([Sample("new", "up", 1.0)])
+            srv = create_server(st, port=0, auth="u:p")
+            self.assertEqual(srv.RequestHandlerClass.timeout, 10)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                url = f"http://127.0.0.1:{srv.server_address[1]}/metrics"
+                tok = base64.b64encode(b"u:p").decode()
+                req = urllib.request.Request(url, headers={"Authorization": "basic " + tok})
+                text = urllib.request.urlopen(req, timeout=5).read().decode()
+                self.assertIn('target="new"', text)
+                self.assertNotIn('target="old"', text)
+            finally:
+                srv.shutdown(); srv.server_close()
+
+    def test_알림저장_실패해도_나머지_이벤트_처리(self):
+        """알림 한 건의 저장이 실패해도 수집 루프가 다음 이벤트·웹훅을 계속 처리한다(상태가 이미 바뀌어 다시 나오지 않으므로)."""
+        from unittest import mock
+        from miniwatch import __main__ as M
+        calls = []
+
+        class Boom(Storage):
+            def save_alert(self, rule, *a, **k):
+                calls.append(rule)
+                if rule == "r1":
+                    raise RuntimeError("db locked")
+                super().save_alert(rule, *a, **k)
+
+        with tempfile.TemporaryDirectory() as d:
+            st = Boom(os.path.join(d, "t.db"))
+            cfg = {"server": {"enabled": False}, "checks": [], "interval_sec": 1,
+                   "rules": [{"name": "r1", "metric": "x", "op": ">", "threshold": 0, "for_count": 1},
+                             {"name": "r2", "metric": "x", "op": ">", "threshold": 0, "for_count": 1}]}
+            stop = threading.Event()
+            fake = [Sample("t", "x", 5.0)]
+            with mock.patch.object(M, "run_checks", side_effect=lambda c: (stop.set(), fake)[1]):
+                M.collect_loop(cfg, st, stop)
+            self.assertEqual(calls, ["r1", "r2"])
+            self.assertEqual([a["rule"] for a in st.recent_alerts()], ["r2"])
+
+    def test_서버점검_p_콜론없는_값은_형식오류(self):
+        """-p 8000 처럼 콜론이 없는 값은 8000:8000 으로 잘못 해석하지 않고 형식 오류(FAIL)로 알린다."""
+        import shutil
+        import subprocess
+        bash = shutil.which("bash")
+        if bash is None or "system32" in bash.lower():
+            self.skipTest("사용할 수 있는 bash 가 없음")
+        root = os.path.join(os.path.dirname(__file__), "..")
+        r = subprocess.run([bash, os.path.join(root, "scripts", "linux", "server_check.sh"), "-p", "8000"],
+                           capture_output=True, timeout=60, encoding="utf-8", errors="replace")
+        self.assertIn("형식 오류", r.stdout)

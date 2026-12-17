@@ -44,6 +44,9 @@ from .storage import Storage  # 데이터를 읽어 올 저장소
 _INDEX = Path(__file__).parent / "static" / "index.html"
 
 
+STALE_SEC = 300   # 이보다 오래된 최신값은 "수집 중단"으로 보고 /metrics 에서 뺀다(기본 수집 주기 10초의 30배)
+
+
 def _prometheus_text(latest: list[dict]) -> str:
     """최신 지표를 Prometheus 텍스트 형식(exposition format 0.0.4)으로 바꾼다. 예: miniwatch_cpu_percent{target="local"} 12.5
 
@@ -75,6 +78,10 @@ def make_handler(storage: Storage, auth: str | None = None):
     """
     class Handler(BaseHTTPRequestHandler):
         """HTTP 요청 한 건을 처리하는 클래스. GET 요청만 지원하고 모든 API 는 읽기 전용이다."""
+        # 소켓 대기 한도(초). 요청을 보내다 멈춘 연결이 스레드를 영원히 붙잡는 것을 막는다(slowloris 완화).
+        # 연결 수 자체를 제한하지는 않는다 → 외부에 공개하려면 리버스 프록시 등 앞단의 보호가 필요하다.
+        timeout = 10
+
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             """공통 응답 보내기. code=상태코드, body=본문(bytes), ctype=본문 종류(Content-Type). 보안 헤더를 항상 붙인다."""
             self.send_response(code)
@@ -99,7 +106,7 @@ def make_handler(storage: Storage, auth: str | None = None):
             if auth is None:
                 return True   # 인증을 켜지 않은 기본 상태
             header = self.headers.get("Authorization", "")
-            if not header.startswith("Basic "):
+            if header[:6].lower() != "basic ":   # 인증 방식 이름은 대소문자를 구분하지 않는다(RFC 7235)
                 return False
             try:
                 given = base64.b64decode(header[6:], validate=True).decode("utf-8")
@@ -143,7 +150,9 @@ def make_handler(storage: Storage, auth: str | None = None):
                     return self._json({"error": "hours 는 0보다 큰 유한한 숫자"}, 400)
                 self._json(storage.availability(min(hours, 168)))   # 최대 7일(기본 보관 기간)
             elif url.path == "/metrics":
-                self._send(200, _prometheus_text(storage.latest()).encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
+                # 수집이 멈춘 지 오래된 값(5분 초과)은 내보내지 않는다 → 마지막 up=1 이 계속 정상처럼 보이는 것을 막는다.
+                fresh = [m for m in storage.latest() if m["age_sec"] <= STALE_SEC]
+                self._send(200, _prometheus_text(fresh).encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
             elif url.path == "/api/series":
                 try:
                     target = q["target"][0]  # 첫 번째 값만 사용. 키가 없으면 KeyError

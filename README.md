@@ -12,7 +12,7 @@
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 장애 3종 재현·원인 분석·대응 절차서 |
 | [docs/CUSTOMER_GUIDE.md](docs/CUSTOMER_GUIDE.md) | 비전문가용 대시보드 사용 안내 |
 | [docs/RESUME_SUMMARY.md](docs/RESUME_SUMMARY.md) | 이력서·면접용 요약 |
-| [docs/portfolio/](docs/portfolio/) | **제출용 포트폴리오(4쪽 PDF)**. `python tools/build_portfolio.py <대시보드캡처.png>` 로 재생성 |
+| [docs/portfolio/](docs/portfolio/) | **제출용 포트폴리오(PDF·PPTX·HWPX)**. `python tools/build_portfolio.py <캡처.png> <커밋> <CI주소> <작업수>` 로 재생성(자세한 인자는 파일 머리말) |
 | ※ 아래 `20261216_watchtek` 문서는 이상 탐지·감사 반영 이전(커밋 `731e2de`) 기준이라 수치(테스트 23개)와 기능 목록이 현재와 다릅니다. 제출용은 위 `docs/portfolio/` 입니다. | |
 | [docs/deliverables/20261216_watchtek/](docs/deliverables/20261216_watchtek/) | 최신 통합 프로젝트 문서(PDF·HWPX), 18장 발표자료(PPTX·PDF), 생성 코드와 다이어그램. HWPX는 한글 편집용 표준 문서이며 구형 HWP 바이너리는 포함하지 않음 |
 | [docs/deliverables/](docs/deliverables/) | 이전 문서 버전: PDF·PPTX 각 7종 |
@@ -27,8 +27,8 @@
 | 임계치 알림 | "연속 N회 위반 시 FIRING → 정상 복귀 시 RESOLVED" 상태 기계, 중복 알림 억제 |
 | 웹 대시보드 | 대상별 UP/DOWN 카드, 추이 그래프, 최근 알림 목록 (외부 CDN 없이 오프라인 동작) |
 | 알림 통지(선택) | 웹훅(Slack/Teams 호환 JSON). URL 은 환경변수로만 주입 |
-| 이력 저장 | SQLite, 보관기간(retention) 지난 데이터 자동 삭제 |
-| IT 자산·예방점검 | 감시 대상을 assets 테이블에 등록, `precheck.py --save-db` 로 점검 이력 저장 후 대시보드에 표시 |
+| 이력 저장 | SQLite, 보관기간(retention) 지난 측정값·알림·점검 이력 자동 삭제 |
+| IT 자산·예방점검 | 감시 대상을 assets 테이블에 등록, `precheck.py --save-db <DB경로>` 로 점검 이력 저장 후 대시보드에 표시 |
 | 이상 탐지(선택) | 최근 값의 평균·표준편차 대비 z-score 를 `<지표>_zscore` 로 만들어 기존 알림 규칙으로 평가. **머신러닝이 아닌 기초 통계**이며 와치텍 AIOps 의 예측·자동 대응은 구현하지 않음 |
 | 프로세스 감시 | 이름으로 프로세스 실행 여부·개수 확인(`type: process`) → `proc:<이름>` 대상의 `up`, `proc_count` |
 | 로그 감시 | 로그 파일에 새로 추가된 줄 중 정규식에 맞는 줄 수(`log_matches`)를 세어 알림(`type: log`). 첫 주기는 과거 내용 건너뜀, 회전 처리 |
@@ -155,7 +155,7 @@ python -m unittest discover -s tests -t . -v
 - 설정 검증: 잘못된 규칙·이상 탐지·점검 항목은 **시작 전에** 거부, 점검 하나가 실패해도 나머지 결과는 저장
 - 보안 회귀: `server_check.sh -p` 인자에 셸 명령을 넣어도 실행되지 않음(수정 전에는 실행됨을 확인)
 
-로컬 Windows Python 3.14 에서 테스트 38개를 실행해 모두 통과했습니다(실행 시점의 결과이며 최신 커밋의 CI 는 Actions 탭에서 확인하세요). 쿠버네티스 테스트는 YAML 구조 검사이며 PyYAML 이 없으면 건너뜁니다. 장애 재현은 localhost 기준입니다. 자세한 절차는 [RUNBOOK](docs/RUNBOOK.md)을 참고하세요.
+로컬 Windows Python 3.14 에서 테스트 47개를 실행해 모두 통과했습니다(실행 시점의 결과이며 최신 커밋의 CI 는 Actions 탭에서 확인하세요). 쿠버네티스 테스트는 YAML 구조 검사이며 PyYAML 이 없으면 건너뜁니다. 장애 재현은 localhost 기준입니다. 자세한 절차는 [RUNBOOK](docs/RUNBOOK.md)을 참고하세요.
 
 ## 5. 핵심 설계 이유 (면접 대비)
 
@@ -215,7 +215,7 @@ python -m unittest discover -s tests -t . -v
 
 개발 PC(Windows)에 없는 환경을 보완하려고 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 이 push 때마다 GitHub 의 리눅스 서버에서 아래를 실행합니다. 결과는 저장소의 **Actions** 탭에서 볼 수 있습니다.
 
-기준 커밋 [`731e2de`](https://github.com/mycom0216/mini-watchall/commit/731e2de8df95b269bc4a520c6e5b16870f3efbe9)의 [CI 실행](https://github.com/mycom0216/mini-watchall/actions/runs/49664436874)은 `completed/success`로 확인했습니다. 테스트·컨테이너·kind 환경에서 통과한 작업만 증거로 보고, CI는 실제 고객 운영 검증과 구분합니다. 이 기준 커밋 시점의 로컬 테스트는 23개였고, 이후 기능 추가·감사 반영으로 현재는 38개입니다(위 4장 참고).
+기준 커밋 [`731e2de`](https://github.com/mycom0216/mini-watchall/commit/731e2de8df95b269bc4a520c6e5b16870f3efbe9)의 [CI 실행](https://github.com/mycom0216/mini-watchall/actions/runs/49664436874)은 `completed/success`로 확인했습니다. 테스트·컨테이너·kind 환경에서 통과한 작업만 증거로 보고, CI는 실제 고객 운영 검증과 구분합니다. 이 기준 커밋 시점의 로컬 테스트는 23개였고, 이후 기능 추가·감사 반영으로 현재는 47개입니다(위 4장 참고).
 
 | 작업 | 실제로 하는 일 |
 |---|---|

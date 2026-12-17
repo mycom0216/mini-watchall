@@ -22,6 +22,7 @@ SQLite 를 고른 이유: 별도 DB 서버 설치 없이 파일 하나로 동작
 # 타입 힌트를 문자열처럼 미뤄 해석("float | None" 같은 표기를 오래된 파이썬에서도 허용).
 from __future__ import annotations
 
+import math  # 유한한 값만 저장하려고 isfinite 를 쓴다.
 import sqlite3  # 파이썬에 내장된 SQLite(파일 기반 경량 DB) 드라이버. 별도 DB 서버 없이 데이터를 저장한다.
 import threading  # 스레드 간 동시 쓰기를 막는 Lock 을 쓰려고 불러온다.
 import time  # 현재 시각(epoch 초)을 저장하고 보관 기간 계산에 쓴다.
@@ -107,6 +108,8 @@ class Storage:
         """측정값 여러 건을 한 시각(ts)으로 저장한다. ts 를 생략하면 지금 시각(테스트에서는 값을 지정해 재현 가능)."""
         # "A if A is not None else B": ts 가 비어 있을 때만 현재 시각을 쓴다(0 같은 값도 존중하려고 `or` 대신 이렇게 쓴다).
         ts = ts if ts is not None else time.time()
+        # NaN 은 NOT NULL 위반으로 한 묶음 전체의 저장을 막고, 무한대는 JSON 에 Infinity(비표준)로 나가 화면이 깨진다 → 저장하지 않는다.
+        samples = [s for s in samples if math.isfinite(s.value)]
         with self._write_lock, closing(self._connect()) as db, db:
             # SQL 인젝션 방지: 값은 항상 ? 바인딩으로 전달한다.
             # SQL 인젝션 = 사용자 입력에 SQL 조각("'; DROP TABLE ...")을 섞어 DB 를 조작하는 공격.
@@ -167,11 +170,13 @@ class Storage:
             return [dict(r) for r in db.execute("SELECT * FROM inspections ORDER BY id DESC LIMIT ?", (limit,))]
 
     def purge_older_than(self, days: float) -> int:
-        """보관 기간이 지난 측정값 삭제 (DB 무한 증가 방지). 삭제 건수를 반환."""
+        """보관 기간이 지난 측정값·알림·예방점검 이력 삭제 (DB 무한 증가 방지). 삭제한 측정값 건수를 반환."""
         # 86400 = 하루의 초 수(24시간 × 60분 × 60초). 일 단위를 epoch 초로 바꿔 "이 시각보다 오래된 것"을 지운다.
         cutoff = time.time() - days * 86400
         with self._write_lock, closing(self._connect()) as db, db:
             # rowcount = 방금 DELETE 가 지운 행 수. (return 은 with 블록을 빠져나가며 커밋/닫기도 정상 수행한다)
+            db.execute("DELETE FROM alerts WHERE ts < ?", (cutoff,))
+            db.execute("DELETE FROM inspections WHERE ts < ?", (cutoff,))
             return db.execute("DELETE FROM metrics WHERE ts < ?", (cutoff,)).rowcount
 
     # -- 읽기 -----------------------------------------------------------
@@ -192,8 +197,10 @@ class Storage:
           ON m.target = x.target AND m.name = x.name AND m.ts = x.mts
         ORDER BY m.target, m.name
         """
+        now = time.time()
         with closing(self._connect()) as db:
-            return [dict(r) for r in db.execute(sql)]
+            # age_sec = 이 값이 몇 초 전 것인지. 수집이 멈춰도 마지막 값이 "정상"처럼 남아 보이는 것을 화면·/metrics 가 구분하게 한다.
+            return [{**dict(r), "age_sec": round(max(0.0, now - r["ts"]), 1)} for r in db.execute(sql)]
 
     def series(self, target: str, name: str, minutes: float = 30) -> list[dict]:
         """최근 minutes 분의 시계열(ts, value). 그래프용. minutes 상한은 webapp.py 에서 제한한다.
@@ -212,7 +219,8 @@ class Storage:
         """대상별 가용률(서비스 수준) 요약. 최근 hours 시간의 up 지표(1=정상, 0=다운)로 계산한다.
 
         반환 항목: target, samples(표본 수), down_samples, availability_pct(정상 표본 비율 %), incidents(정상→다운 전환 횟수.
-        구간이 다운으로 시작해도 1회), downtime_sec(다운 표본부터 다음 표본까지의 시간 합), mttr_sec(평균 복구 시간, 장애가 없으면 None).
+        구간이 다운으로 시작해도 1회), downtime_sec(다운 표본부터 다음 표본까지의 시간 합. 아직 진행 중인 마지막 장애는 지금 시각까지),
+        mttr_sec(복구가 끝난 장애만의 평균 복구 시간. 끝난 장애가 없으면 None).
 
         한계(추정치): 수집 주기가 일정하다는 가정의 표본 기반 값이다. 모니터링 자체가 멈춰 표본 간격이 길게 벌어진 구간이
         다운으로 부풀려지지 않도록, 한 간격은 그 대상의 중앙값 간격의 10배까지만 센다. 실제 SLA 계약 산정용이 아니다.
@@ -231,13 +239,26 @@ class Storage:
             cap = (gaps[len(gaps) // 2] * 10) if gaps else 0.0
             down = [v == 0 for _, v in pts]
             incidents = sum(1 for i, d in enumerate(down) if d and (i == 0 or not down[i - 1]))
-            downtime = sum(min(pts[i + 1][0] - pts[i][0], cap) for i in range(len(pts) - 1) if down[i])
+            downtime = 0.0     # 전체 다운타임(진행 중인 장애 포함)
+            resolved_time, resolved = 0.0, 0   # 복구가 끝난 장애의 다운타임 합과 횟수(평균 복구 시간 계산용)
+            current = 0.0      # 지금 진행 중인 장애의 누적 다운타임
+            for i, (ts, _) in enumerate(pts):
+                if down[i]:
+                    nxt = pts[i + 1][0] if i + 1 < len(pts) else time.time()   # 마지막 표본이 다운이면 장애는 아직 진행 중
+                    dur = max(0.0, min(nxt - ts, cap))
+                    downtime += dur
+                    current += dur
+                else:
+                    if i > 0 and down[i - 1]:   # 다운 → 정상: 장애 하나가 끝났다
+                        resolved += 1
+                        resolved_time += current
+                    current = 0.0
             n_down = sum(down)
             out.append({
                 "target": target, "samples": len(pts), "down_samples": n_down,
                 "availability_pct": round(100.0 * (len(pts) - n_down) / len(pts), 3),
                 "incidents": incidents, "downtime_sec": round(downtime, 1),
-                "mttr_sec": round(downtime / incidents, 1) if incidents else None,
+                "mttr_sec": round(resolved_time / resolved, 1) if resolved else None,
             })
         return out
 

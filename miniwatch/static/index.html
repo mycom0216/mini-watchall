@@ -87,7 +87,8 @@ async function refresh() {
   // 결과 모양 예: { "local": {cpu_percent: 12, mem_percent: 40}, "tcp:127.0.0.1:8080": {up: 1, latency_ms: 3} }
   // "||=" = 왼쪽 값이 비어 있으면(처음 보는 대상이면) 빈 객체 {} 를 넣고, 그 객체의 [지표이름] 칸에 값을 저장한다.
   const byTarget = {};
-  for (const m of latest) (byTarget[m.target] ||= {})[m.name] = m.value;
+  const ages = {};
+  for (const m of latest) { (byTarget[m.target] ||= {})[m.name] = m.value; (ages[m.target] ||= {})[m.name] = m.age_sec || 0; }
 
   const cards = document.getElementById("cards");
   cards.replaceChildren();  // 기존 카드를 모두 지운다(그렇지 않으면 5초마다 카드가 계속 쌓인다)
@@ -97,6 +98,9 @@ async function refresh() {
     // (=== 0 : up 이 정확히 0 일 때만 다운. up 지표가 아예 없으면 undefined 라서 정상(up)으로 표시된다)
     const isDown = metrics.up === 0;
     const card = el("div", undefined, "card " + (isDown ? "down" : "up"));
+    // 가장 오래된 값이 5분을 넘었으면 수집이 멈춘 것일 수 있으니 표시한다(마지막 값이 "정상"처럼 계속 남아 보이는 것을 방지).
+    const age = Math.max(...Object.values(ages[target]));
+    if (age > 300) card.style.opacity = "0.5";
     const t = el("div", undefined, "t");
     t.append(el("span", isDown ? "DOWN " : "UP ", "badge"), document.createTextNode(target));
     // 아래: up 을 제외한 지표를 "이름=값" 문자열로 만들어 공백 두 칸으로 이어 붙인다.
@@ -105,6 +109,7 @@ async function refresh() {
     const v = el("div", Object.entries(metrics).filter(([k]) => k !== "up")
       .map(([k, x]) => `${k}=${x}`).join("  "), "v");
     card.append(t, v);
+    if (age > 300) v.append(document.createTextNode(`  (마지막 수집 ${Math.round(age / 60)}분 전)`));
     // 클릭하면 대표 지표의 그래프를 본다 (서버: cpu, 그 외: latency, 없으면 up)
     // ("키 in 객체" = 그 키가 객체에 있는지 검사. 삼항 연산자 "조건 ? A : B" 를 겹쳐 우선순위대로 고른다)
     const name = "cpu_percent" in metrics ? "cpu_percent" : ("latency_ms" in metrics ? "latency_ms" : ("up" in metrics ? "up" : Object.keys(metrics)[0]));

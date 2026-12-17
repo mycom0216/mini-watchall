@@ -107,7 +107,12 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
             storage.save_samples(samples)
             # evaluate 는 "상태가 바뀐 것"만 Event 로 돌려준다(FIRING 발생 / RESOLVED 복구).
             for ev in engine.evaluate(samples):
-                storage.save_alert(ev.rule, ev.target, ev.state, ev.severity, ev.message)
+                # evaluate 가 이미 상태를 FIRING/RESOLVED 로 바꿨으므로, 저장이 한 건 실패해도 나머지 이벤트와 웹훅은 계속 처리한다
+                # (예외가 밖으로 새면 남은 이벤트는 다음 주기에 다시 나오지 않아 영영 사라진다).
+                try:
+                    storage.save_alert(ev.rule, ev.target, ev.state, ev.severity, ev.message)
+                except Exception:  # noqa: BLE001
+                    log.exception("알림 저장 실패(웹훅은 계속 전송): %s %s", ev.rule, ev.target)
                 log.warning("[%s] %s - %s", ev.state, ev.rule, ev.message)
                 if webhook:
                     send_webhook(webhook, ev)
@@ -142,7 +147,7 @@ def main() -> None:
     # 설정이 잘못되었으면 수집 스레드나 DB 를 시작하기 전에 명확한 오류로 종료한다.
     try:
         validate_config(config)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, AttributeError, KeyError, OverflowError) as exc:
         raise SystemExit(f"잘못된 설정: {exc}") from exc
 
     storage = Storage(args.db)

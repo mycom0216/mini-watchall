@@ -22,6 +22,7 @@ import json  # config.json 을 읽어 dict 로 변환
 import platform  # OS 이름/버전/CPU 종류를 알려 주는 모듈(점검 결과 표시용)
 import socket  # 포트 bind 가능 여부 검사, 대상 서버 TCP 연결 시험에 사용
 import sys  # Python 버전(sys.version_info), 경로(sys.path), 종료(sys.exit) 사용
+from pathlib import Path  # 프로젝트 루트 경로 계산
 
 # 최소값은 "보수적으로 정한 안내 값"이다. 실제 개발·테스트는 Python 3.14 에서만 했고, 3.10 은 확인하지 않았다.
 # (코드 문법은 3.8 이상 문법으로 파싱되지만, 그 버전들에서 실행 검증한 것은 아니다.)
@@ -103,6 +104,14 @@ def check_targets(config: dict) -> None:
     방화벽 = 허용되지 않은 네트워크 접속을 막는 보안 장치. 서비스가 살아 있어도 방화벽이 막으면 연결이 안 된다.
     연결 실패는 FAIL 이 아니라 WARN: 대상이 일시적으로 꺼져 있을 수 있어 설치 자체를 막을 이유는 아니기 때문이다.
     """
+    # 점검 항목이 잘못 적혀 있으면 아래 반복에서 예외(KeyError 등)로 끝나 버리므로, 먼저 본 프로그램과 같은 기준으로 검사한다.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from miniwatch.collectors import validate_checks
+    try:
+        validate_checks(config)
+    except ValueError as e:
+        report("FAIL", "설정 파일", f"점검 항목 오류: {e}")
+        return
     for c in config.get("checks", []):
         if c["type"] == "tcp":
             host, port = c["host"], int(c["port"])
@@ -149,7 +158,6 @@ def main() -> int:
     if args.save_db:
         # 프로젝트 루트의 miniwatch 패키지를 불러와 저장한다(스크립트는 프로젝트 안에서 실행한다고 가정)
         import time  # 점검 회차 이름(run_id)에 쓸 현재 시각 문자열 생성
-        from pathlib import Path  # 파일 경로 객체
         # 이 파일은 scripts/ 안에 있어 기본으로는 miniwatch 패키지를 못 찾는다. 프로젝트 루트(scripts 의 부모 폴더)를
         # import 검색 경로(sys.path) 맨 앞에 넣어서 "from miniwatch..." 가 되게 한다. resolve() = 절대경로로 변환.
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

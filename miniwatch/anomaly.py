@@ -76,7 +76,14 @@ class AnomalyDetector:
 def detector_from_config(config: dict) -> AnomalyDetector | None:
     """config 의 "anomaly" 항목으로 탐지기를 만든다. 없거나 enabled 가 false 면 None(기능 꺼짐)."""
     cfg = config.get("anomaly")
-    if not cfg or not cfg.get("enabled", True):
+    if cfg is None:
+        return None
+    if not isinstance(cfg, dict):
+        raise ValueError("anomaly 는 객체({...})여야 합니다.")
+    enabled = cfg.get("enabled", True)
+    if not isinstance(enabled, bool):   # "false" 같은 문자열은 참으로 취급돼 기능이 켜지므로 거부한다
+        raise ValueError("anomaly.enabled 는 true/false 여야 합니다.")
+    if not enabled:
         return None
     metrics = cfg.get("metrics", [])
     if not isinstance(metrics, list) or not all(isinstance(m, str) for m in metrics) or not metrics:

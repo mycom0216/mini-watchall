@@ -31,6 +31,7 @@
 # 타입 힌트를 문자열처럼 미뤄 해석. 덕분에 "str | None" 같은 최신 표기를 오래된 파이썬에서도 쓸 수 있다.
 from __future__ import annotations
 
+import http.client  # HTTPException(BadStatusLine 등)을 잡아 up=0 으로 기록하려고 쓴다.
 import logging  # 점검 하나가 실패해도 나머지를 계속 돌리려고, 실패 원인을 로그로 남긴다.
 import os  # 로그 파일 크기를 확인한다(os.path.getsize).
 import re  # 로그 감시의 정규식 패턴 매칭
@@ -121,7 +122,7 @@ def check_tcp(host: str, port: int, timeout: float = 2.0) -> list[Sample]:
             pass
         latency = (time.perf_counter() - start) * 1000  # 초 → 밀리초(×1000)
         return [Sample(target, "up", 1.0), Sample(target, "latency_ms", round(latency, 2))]
-    except OSError:  # 연결 거부, 타임아웃, 이름 해석 실패 모두 OSError 계열
+    except (OSError, UnicodeError):  # 연결 거부·타임아웃·이름 해석 실패(OSError), 63자 넘는 도메인 라벨 등 잘못된 이름(UnicodeError)
         return [Sample(target, "up", 0.0)]
 
 
@@ -154,8 +155,9 @@ def check_http(url: str, timeout: float = 3.0, expect_status: int = 200) -> list
     except urllib.error.HTTPError as e:  # 4xx/5xx: 응답은 받았음
         status = e.code
         e.close()  # 연결/소켓 누수 방지
-    except (urllib.error.URLError, OSError, ValueError):
-        # URLError: 연결·DNS 실패 / OSError: 소켓 오류·타임아웃 / ValueError: 위의 스킴 거부
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        # URLError: 연결·DNS 실패 / OSError: 소켓 오류·타임아웃 / ValueError(UnicodeError 포함): 위의 스킴 거부·잘못된 이름
+        # HTTPException: HTTP 가 아닌 응답(BadStatusLine)·URL 에 공백/제어문자(InvalidURL) → 예외로 새면 up=0 이 기록되지 않는다
         return [Sample(target, "up", 0.0), Sample(target, "http_status", 0.0)]
 
     latency = (time.perf_counter() - start) * 1000
@@ -187,7 +189,9 @@ def check_dns(hostname: str) -> list[Sample]:
 
 # ---- 프로세스·로그 감시 (와치올의 서버 관리·통합 로그 관리 영역을 작게 연습한 것) ----
 log = logging.getLogger("miniwatch.collectors")
-_LOG_OFFSETS: dict[str, int] = {}   # 로그 파일별로 "어디까지 읽었는지"(바이트 위치). 메모리에만 있어 재시작하면 초기화된다.
+# 로그 파일별로 "어디까지 읽었는지": (파일 식별자 st_ino, 바이트 위치). 메모리에만 있어 재시작하면 초기화된다.
+# st_ino 가 바뀌면 파일이 교체(회전)된 것으로 보고 처음부터 읽는다(새 파일이 이전 위치보다 커도 앞부분을 놓치지 않게).
+_LOG_OFFSETS: dict[str, tuple[int | None, int]] = {}
 _LOG_READ_LIMIT = 1024 * 1024        # 한 주기에 읽는 최대 크기(1 MiB). 로그가 폭증해도 수집 루프가 오래 멈추지 않게 한다.
 
 
@@ -224,16 +228,19 @@ def check_log(path: str, pattern: str) -> list[Sample]:
     - 파일이 없거나 읽을 수 없으면 log_readable=0 만 돌려준다.
     """
     target = f"log:{path}"
+    rx = _compile(pattern)   # 잘못된 정규식이면 읽은 위치를 옮기기 전에 실패시킨다(읽은 줄이 사라지지 않게)
     try:
-        size = os.path.getsize(path)
+        st = os.stat(path)
     except OSError:
-        _LOG_OFFSETS.pop(path, None)
+        _LOG_OFFSETS[path] = (None, 0)   # 사라진 파일: 다시 생기면 새 파일이므로 처음부터 읽는다
         return [Sample(target, "log_readable", 0.0)]
-    offset = _LOG_OFFSETS.get(path)
-    if offset is None:
-        _LOG_OFFSETS[path] = size
+    size, ino = st.st_size, st.st_ino
+    prev = _LOG_OFFSETS.get(path)
+    if prev is None:   # 이 프로세스에서 처음 보는 파일: 기존 내용은 건너뛰고 현재 끝만 기억한다
+        _LOG_OFFSETS[path] = (ino, size)
         return [Sample(target, "log_readable", 1.0), Sample(target, "log_matches", 0.0)]
-    if size < offset:
+    prev_ino, offset = prev
+    if prev_ino != ino or size < offset:   # 파일 교체(회전) 또는 잘림 → 처음부터
         offset = 0
     start = max(offset, size - _LOG_READ_LIMIT)
     try:
@@ -244,8 +251,7 @@ def check_log(path: str, pattern: str) -> list[Sample]:
         return [Sample(target, "log_readable", 0.0)]
     cut = data.rfind(b"\n")
     complete = data[:cut + 1] if cut >= 0 else b""
-    _LOG_OFFSETS[path] = start + len(complete)
-    rx = _compile(pattern)
+    _LOG_OFFSETS[path] = (ino, start + len(complete))
     matches = sum(1 for line in complete.decode("utf-8", errors="replace").splitlines() if rx.search(line))
     return [Sample(target, "log_readable", 1.0), Sample(target, "log_matches", float(matches))]
 
@@ -263,13 +269,16 @@ def validate_checks(config: dict) -> None:
     checks = config.get("checks", [])
     if not isinstance(checks, list):
         raise ValueError("checks 는 목록이어야 합니다.")
+    seen_logs: set[str] = set()
     for i, c in enumerate(checks, start=1):
         if not isinstance(c, dict) or c.get("type") not in _REQUIRED:
             raise ValueError(f"checks[{i}] 의 type 은 {', '.join(_REQUIRED)} 중 하나여야 합니다.")
         kind = c["type"]
         for key in _REQUIRED[kind]:
             v = c.get(key)
-            if isinstance(v, bool) or not isinstance(v, (str, int)) or v == "":
+            # port 만 숫자(또는 숫자 문자열) 허용, 나머지(host/url/name/path/pattern)는 문자열이어야 한다(숫자를 넣으면 매 주기 실패했다)
+            types = (str, int) if key == "port" else (str,)
+            if isinstance(v, bool) or not isinstance(v, types) or v == "":
                 raise ValueError(f"checks[{i}]({kind}) 에 '{key}' 값이 필요합니다.")
         if kind == "tcp":
             try:
@@ -285,13 +294,16 @@ def validate_checks(config: dict) -> None:
         if kind == "http" and "expect_status" in c:
             try:
                 int(c["expect_status"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):   # OverflowError: JSON 1e999 → inf
                 raise ValueError(f"checks[{i}](http) 의 expect_status 는 정수여야 합니다.") from None
         if kind == "log":
             try:
-                re.compile(str(c["pattern"]))
+                re.compile(c["pattern"])
             except re.error as exc:
                 raise ValueError(f"checks[{i}](log) 의 pattern 이 올바른 정규식이 아닙니다: {exc}") from None
+            if c["path"] in seen_logs:   # 같은 파일을 두 항목이 읽으면 대상 이름(log:<경로>)과 읽은 위치가 겹쳐 한쪽 결과가 사라진다
+                raise ValueError(f"checks[{i}](log) 의 path 가 다른 항목과 같습니다. 패턴이 여러 개면 정규식 | 로 합치세요.")
+            seen_logs.add(c["path"])
 
 
 def list_assets(config: dict) -> list[tuple[str, str, str]]:

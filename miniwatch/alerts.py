@@ -58,6 +58,9 @@ class Rule:
 
     def __post_init__(self):
         """규칙 값을 만들 때 검사한다. 잘못된 값은 알림 평가 중이 아니라 시작 직후 오류로 드러나게 한다."""
+        for field in ("name", "metric", "op", "severity", "target_prefix"):
+            if not isinstance(getattr(self, field), str):   # null 등이 통과하면 평가 때마다 TypeError 로 알림 전체가 멈춘다
+                raise ValueError(f"규칙 {self.name!r}: {field} 는 문자열이어야 합니다.")
         if isinstance(self.for_count, bool) or not isinstance(self.for_count, int) or self.for_count < 1:
             raise ValueError(f"규칙 {self.name!r}: for_count 는 1 이상의 정수여야 합니다.")
         if isinstance(self.threshold, bool) or not isinstance(self.threshold, (int, float)) or self.threshold != self.threshold:
@@ -85,9 +88,14 @@ class AlertEngine:
     def __init__(self, rules: list[Rule]):
         """규칙 목록을 받아 검증하고, 연속 위반 횟수(_streak)와 현재 FIRING 집합(_firing)을 빈 상태로 시작한다."""
         # 잘못된 연산자는 "실행 중 한참 뒤"가 아니라 "시작하자마자" 실패하게 해서 설정 실수를 빨리 발견한다.
+        names: set[str] = set()
         for r in rules:
             if r.op not in _OPS:
                 raise ValueError(f"지원하지 않는 연산자: {r.op}")
+            # 상태가 (규칙 이름, 대상)으로 관리되므로 이름이 같은 규칙 둘이 연속 횟수와 FIRING 상태를 공유해 오동작한다.
+            if r.name in names:
+                raise ValueError(f"규칙 이름이 중복됩니다: {r.name!r}")
+            names.add(r.name)
         self.rules = rules
         # (규칙, 대상) → 연속 위반 횟수.  튜플(규칙이름, 대상) 한 쌍이 딕셔너리의 키가 된다.
         self._streak: dict[tuple[str, str], int] = {}

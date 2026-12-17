@@ -51,17 +51,17 @@ python scripts/precheck.py --config config.json
 4. **서비스로 상시 구동**하려면 Windows 작업 스케줄러(로그온/시작 시 실행) 또는 Linux systemd 등록 (고객 정책에 맞춤)
 
 ## 2-1. 정기점검(예방점검) 운영 절차
-`scripts/precheck.py --save-db` 는 실행할 때마다 점검 결과를 DB 의 예방점검 이력으로 저장하고, 대시보드 "예방점검 이력" 표에 나타납니다. 스스로 반복 실행하지는 않으므로 **주기 실행은 운영체제의 스케줄러에 맡깁니다.**
+`scripts/precheck.py --save-db <DB파일경로>` 는 실행할 때마다 점검 결과를 DB 의 예방점검 이력으로 저장하고, 대시보드 "예방점검 이력" 표에 나타납니다. 스스로 반복 실행하지는 않으므로 **주기 실행은 운영체제의 스케줄러에 맡깁니다.** DB 파일 경로는 본 프로그램을 실행할 때의 `--db` 값과 같아야 대시보드에 나타납니다(아래 예시는 기본값 `miniwatch.db`).
 
 > 아래 등록 명령은 **예시이며, 이 저장소에서 실제로 등록·실행해 본 것은 아닙니다.** 경로와 계정은 환경에 맞게 바꾸세요. 등록 전에는 같은 명령을 한 번 직접 실행해 결과를 확인합니다.
 
 ```powershell
 # Windows: 매주 월요일 09:00 (경로는 예시)
-schtasks /Create /SC WEEKLY /D MON /ST 09:00 /TN "miniwatch-precheck" /TR "python C:\miniwatch\scripts\precheck.py --config C:\miniwatch\config.json --save-db"
+schtasks /Create /SC WEEKLY /D MON /ST 09:00 /TN "miniwatch-precheck" /TR "python C:\miniwatch\scripts\precheck.py --config C:\miniwatch\config.json --save-db C:\miniwatch\miniwatch.db"
 ```
 ```bash
 # Linux cron: 매주 월요일 09:00 (경로는 예시)
-0 9 * * 1  cd /opt/miniwatch && python3 scripts/precheck.py --config config.json --save-db
+0 9 * * 1  cd /opt/miniwatch && python3 scripts/precheck.py --config config.json --save-db miniwatch.db
 ```
 **점검 후 판독·보고:** 대시보드 "예방점검 이력"에서 FAIL/WARN 항목을 확인하고, FAIL 은 이 문서 1장 표의 조치를 따른 뒤 재점검 결과(PASS)를 보고합니다. 종료코드(FAIL 없음 → 0)는 자동 판정에 사용할 수 있습니다.
 
