@@ -66,9 +66,9 @@ class Sample:
 # 1) 서버 자원 수집
 # ---------------------------------------------------------------------------
 def collect_server(target: str = "local", disk_path: str | None = None) -> list[Sample]:
-    """이 PC(서버)의 CPU/메모리/디스크 사용률을 측정한다.
+    """이 PC(서버)의 CPU/메모리/디스크 사용률(+스왑 사용률, 부팅 후 경과 초)을 측정한다.
 
-    무엇을: 세 지표를 0~100(%) 로 반환한다.  왜: 서버 자원 고갈은 장애의 가장 흔한 원인이라 기본 감시 대상이다.
+    무엇을: *_percent 지표는 0~100(%), uptime_sec 는 초 단위로 반환한다.  왜: 서버 자원 고갈은 장애의 가장 흔한 원인이라 기본 감시 대상이다.
     주의: cpu_percent 는 0.2초 관찰 때문에 호출에 최소 0.2초가 걸린다.
 
     target   : 결과에 붙일 이름표(기본 "local" = 이 PC 자신).
@@ -84,7 +84,7 @@ def collect_server(target: str = "local", disk_path: str | None = None) -> list[
         if disk_path == "\\":  # SystemDrive 환경변수가 없는 경우의 안전장치
             disk_path = "C:\\"
 
-    return [
+    samples = [
         # interval=0.2: 0.2초 동안 관찰해서 평균을 낸다 (None 이면 첫 호출이 0% 로 나오는 문제가 있음)
         # 0.2초인 이유: CPU 사용률은 "구간 평균"이라 관찰 시간이 필요한데, 너무 길면 수집 주기를 잡아먹고
         # 너무 짧으면 값이 들쭉날쭉하다. 0.2초는 그 절충값이다.
@@ -92,6 +92,17 @@ def collect_server(target: str = "local", disk_path: str | None = None) -> list[
         Sample(target, "mem_percent", psutil.virtual_memory().percent),
         Sample(target, "disk_percent", psutil.disk_usage(disk_path).percent),
     ]
+    # 추가 지표: 스왑 사용률(메모리가 모자라 디스크를 메모리처럼 쓰는 정도)과 부팅 후 경과 시간(초, 갑작스러운 재부팅 확인용).
+    # 스왑이 아예 없는 시스템이면 0% 로 나온다. OS 가 값을 주지 않으면 그 지표만 건너뛴다(기본 세 지표는 영향 없음).
+    try:
+        samples.append(Sample(target, "swap_percent", psutil.swap_memory().percent))
+    except (OSError, RuntimeError, AttributeError):
+        pass
+    try:
+        samples.append(Sample(target, "uptime_sec", round(max(0.0, time.time() - psutil.boot_time()), 1)))
+    except (OSError, RuntimeError, AttributeError):
+        pass
+    return samples
 
 
 # ---------------------------------------------------------------------------

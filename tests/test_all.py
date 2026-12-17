@@ -158,7 +158,7 @@ class CollectorTest(unittest.TestCase):
 
     def test_서버_지표는_0에서_100_사이(self):
         """CPU·메모리·디스크 사용률이 항상 0~100(%) 범위인지 검증한다."""
-        for s in collect_server():
+        for s in [x for x in collect_server() if x.name.endswith("_percent")]:   # uptime_sec 는 초 단위라 제외
             # 비교 연산을 연달아 쓰는 "0 <= x <= 100" 은 파이썬의 범위 검사 문법. 두 번째 인자 s 는 실패 시 출력할 메시지.
             self.assertTrue(0 <= s.value <= 100, s)
 
@@ -783,3 +783,81 @@ class 재검토_회귀테스트(unittest.TestCase):
                 self.assertEqual(call("HEAD", "/api/latest")[0], 401)    # 인증 없으면 HEAD 도 401
             finally:
                 srv.shutdown(); srv.server_close()
+
+
+class 완성도_보강테스트(unittest.TestCase):
+    """점검 시간대 알림 억제, 추가 서버 지표, 동시 연결 제한."""
+
+    def test_추가_서버_지표(self):
+        """스왑 사용률(0~100)과 부팅 후 경과 시간(0 이상)이 함께 나온다(OS 가 값을 주지 않으면 그 지표만 빠질 수 있다)."""
+        got = {s.name: s.value for s in collect_server()}
+        self.assertTrue({"cpu_percent", "mem_percent", "disk_percent"} <= set(got))
+        if "swap_percent" in got:
+            self.assertTrue(0 <= got["swap_percent"] <= 100)
+        self.assertGreater(got.get("uptime_sec", 1.0), 0)
+
+    def test_점검_시간대_설정_검증(self):
+        """형식·키·순서가 틀린 maintenance 는 시작 전에 거부하고, 올바른 것은 epoch 초로 바뀐다."""
+        from miniwatch.alerts import maintenance_from_config
+        for bad in ([{"start": "2026-12-20 02:00"}], [{"start": "x", "end": "y"}], "x",
+                    [{"start": "2026-12-20 04:00", "end": "2026-12-20 02:00"}],
+                    [{"start": "2026-12-20 02:00", "end": "2026-12-20 04:00", "oops": 1}],
+                    [{"start": "2026-12-20 02:00", "end": "2026-12-20 04:00", "target_prefix": 5}]):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                maintenance_from_config({"maintenance": bad})
+        w = maintenance_from_config({"maintenance": [{"start": "2026-12-20 02:00", "end": "2026-12-20 04:00", "target_prefix": "tcp:"}]})[0]
+        mid = (w.start + w.end) / 2
+        self.assertTrue(w.covers("tcp:a:1", mid))
+        self.assertFalse(w.covers("http:x", mid))          # 접두사가 다르면 적용 안 됨
+        self.assertFalse(w.covers("tcp:a:1", w.end))       # 끝 시각은 포함하지 않음
+        self.assertFalse(w.covers("tcp:a:1", w.start - 1))
+
+    def test_점검_중에는_알림_없고_끝난_뒤_재개(self):
+        """점검 시간대 안의 장애는 알림을 내지 않고, 점검이 끝난 뒤에도 장애가 이어지면 그때 FIRING 이 난다. 저장은 계속된다."""
+        from unittest import mock
+        from miniwatch import __main__ as M
+        now = time.time()
+        fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))  # noqa: E731
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            cfg = {"server": {"enabled": False}, "checks": [], "interval_sec": 1,
+                   "maintenance": [{"start": fmt(now - 600), "end": fmt(now + 600), "target_prefix": "tcp:"}],
+                   "rules": [{"name": "down", "metric": "up", "op": "==", "threshold": 0, "for_count": 1}]}
+            stop = threading.Event()
+            n = {"c": 0}
+
+            def fake(c):
+                n["c"] += 1
+                if n["c"] >= 2:
+                    stop.set()
+                return [Sample("tcp:a:1", "up", 0.0), Sample("http:b", "up", 0.0)]
+            with mock.patch.object(M, "run_checks", side_effect=fake):
+                M.collect_loop(cfg, st, stop)
+            self.assertEqual([a["target"] for a in st.recent_alerts()], ["http:b"])      # tcp: 는 억제, http 는 정상 알림
+            self.assertEqual(len([m for m in st.latest() if m["target"] == "tcp:a:1"]), 1)  # 하지만 측정값은 저장됨
+
+    def test_동시_연결_상한(self):
+        """상한만큼 연결이 열려 있으면 다음 접속은 503, 연결을 닫으면 다시 정상 처리된다."""
+        import http.client
+        with tempfile.TemporaryDirectory() as d:
+            srv = create_server(Storage(os.path.join(d, "t.db")), port=0, max_connections=2)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            port = srv.server_address[1]
+            idle = []
+            try:
+                for _ in range(2):
+                    idle.append(socket.create_connection(("127.0.0.1", port)))   # 요청을 보내지 않고 연결만 잡고 있는다
+                time.sleep(0.5)
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5); c.request("GET", "/healthz")
+                self.assertEqual(c.getresponse().status, 503)
+                for s_ in idle:
+                    s_.close()
+                time.sleep(0.5)
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5); c.request("GET", "/healthz")
+                self.assertEqual(c.getresponse().status, 200)
+            finally:
+                for s_ in idle:
+                    s_.close()
+                srv.shutdown(); srv.server_close()
+            with self.assertRaises(ValueError):
+                create_server(Storage(os.path.join(d, "u.db")), port=0, max_connections=0)

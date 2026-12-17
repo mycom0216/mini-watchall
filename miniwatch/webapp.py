@@ -34,6 +34,7 @@ import math  # NaN·무한대 요청값을 거부해 잘못된 시계열 조회 
 # BaseHTTPRequestHandler = 요청 한 건을 처리하는 클래스의 부모(do_GET 등을 우리가 채운다).
 # ThreadingHTTPServer    = 요청마다 별도 스레드를 만들어 동시에 여러 접속을 처리하는 서버(한 요청이 느려도 다른 요청이 안 막힘).
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading  # 동시 연결 수를 세는 세마포어에 쓴다.
 from pathlib import Path  # 파일 경로를 문자열 대신 객체로 다루는 모듈. OS 마다 다른 경로 구분자(\ /)를 알아서 처리한다.
 from urllib.parse import parse_qs, urlparse  # URL 을 경로/쿼리로 쪼개고, "?a=1&b=2" 를 dict 로 바꾸는 도구
 
@@ -185,12 +186,47 @@ def make_handler(storage: Storage, auth: str | None = None):
     return Handler
 
 
+class LimitedServer(ThreadingHTTPServer):
+    """동시에 처리하는 연결 수에 상한을 둔 서버. 상한을 넘는 접속은 스레드를 만들지 않고 503 으로 바로 거절한다.
+
+    이유: ThreadingHTTPServer 는 연결마다 스레드를 만들므로, 응답 없이 연결만 많이 여는 접속(느린 접속 공격)이
+    스레드를 무한히 쌓을 수 있다. 소켓 타임아웃(Handler.timeout)과 이 상한을 함께 쓴다.
+    """
+
+    def __init__(self, addr, handler, max_connections: int = 64):
+        """max_connections: 동시에 열어 둘 수 있는 연결 수(1 이상)."""
+        if not isinstance(max_connections, int) or max_connections < 1:
+            raise ValueError("max_connections 는 1 이상의 정수여야 합니다.")
+        self._slots = threading.BoundedSemaphore(max_connections)
+        super().__init__(addr, handler)
+
+    def process_request(self, request, client_address):
+        """빈 자리가 있으면 평소처럼 스레드로 처리하고, 없으면 503 을 보내고 연결을 닫는다."""
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        """요청 처리가 끝나면(오류가 나도) 자리를 반환한다."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def create_server(  # port=0 을 주면 OS 가 빈 포트를 배정한다(테스트용)
-    storage: Storage, host: str = "127.0.0.1", port: int = 8000, auth: str | None = None) -> ThreadingHTTPServer:
+    storage: Storage, host: str = "127.0.0.1", port: int = 8000, auth: str | None = None,
+    max_connections: int = 64) -> ThreadingHTTPServer:
     """웹 서버 객체를 만든다(아직 시작 전). 시작은 호출한 쪽에서 serve_forever() 로 한다.
 
     host: 접속을 받을 주소(기본 127.0.0.1 = 이 PC 에서만 접속 가능). port: 포트 번호(기본 8000).
     auth: "아이디:비밀번호"(선택). 주면 Basic 인증을 켠다. 주의: Basic 은 암호화가 아니라 base64 "인코딩"일 뿐이라 HTTP 에서는 평문과 같다.
           반드시 HTTPS(리버스 프록시·Ingress 의 TLS) 뒤에서만 외부에 노출해야 한다.
     """
-    return ThreadingHTTPServer((host, port), make_handler(storage, auth))
+    return LimitedServer((host, port), make_handler(storage, auth), max_connections)

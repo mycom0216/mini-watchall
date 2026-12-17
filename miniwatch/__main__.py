@@ -31,7 +31,7 @@ import os  # 운영체제 기능 모듈. 여기서는 환경변수(MINIWATCH_WEB
 import threading  # 스레드 = 한 프로그램 안에서 동시에 도는 작업 흐름. 수집 루프와 웹 서버를 동시에 돌리려고 쓴다.
 import time  # 시스템 시각과 독립적인 경과 시간(time.monotonic)을 계산해 수집 간격을 맞춘다.
 
-from .alerts import AlertEngine, rules_from_config, send_webhook  # 알림 규칙 평가·웹훅 전송
+from .alerts import AlertEngine, maintenance_from_config, rules_from_config, send_webhook  # 알림 규칙 평가·웹훅 전송
 from .anomaly import detector_from_config  # 통계 기반 이상 탐지(선택, config 의 anomaly)
 from .collectors import list_assets, run_checks, validate_checks  # 감시 대상 목록 생성, 점검 1회 수행
 from .storage import Storage  # SQLite 저장소
@@ -76,6 +76,7 @@ def validate_config(config: dict) -> None:
     validate_checks(config)
     AlertEngine(rules_from_config(config))   # 규칙 이름 오타(TypeError)·연산자·for_count 검사
     detector_from_config(config)             # anomaly 설정 검사
+    maintenance_from_config(config)          # 점검 시간대(maintenance) 형식 검사
 
 
 def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인이 끝나면 함께 종료된다
@@ -90,6 +91,7 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
     """
     engine = AlertEngine(rules_from_config(config))
     detector = detector_from_config(config)  # None 이면 이상 탐지 꺼짐
+    windows = maintenance_from_config(config)  # 점검 시간대(없으면 빈 목록)
     # 웹훅 URL 은 비밀값이므로 환경변수에서만 읽는다 (설정 파일/코드에 저장 금지)
     # 웹훅(webhook) = 사건이 생기면 서버가 지정된 URL 로 HTTP 요청을 보내 알려 주는 방식(Slack 알림 등).
     webhook = os.environ.get("MINIWATCH_WEBHOOK_URL", "")
@@ -106,7 +108,11 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
                 samples = samples + detector.observe(samples)  # <지표>_zscore 를 덧붙여 기존 규칙으로 평가
             storage.save_samples(samples)
             # evaluate 는 "상태가 바뀐 것"만 Event 로 돌려준다(FIRING 발생 / RESOLVED 복구).
-            for ev in engine.evaluate(samples):
+            # 점검 시간대에 걸린 대상은 알림 평가에서 뺀다(저장·화면은 그대로). 평가에서 빠진 대상의 연속 횟수·FIRING 상태는 그대로 유지되어,
+            # 점검 전에 이미 FIRING 이던 알림은 조용히 유지되다가 점검이 끝난 뒤 정상이면 그때 RESOLVED 가 난다.
+            now = time.time()
+            eval_samples = [s for s in samples if not any(w.covers(s.target, now) for w in windows)] if windows else samples
+            for ev in engine.evaluate(eval_samples):
                 # evaluate 가 이미 상태를 FIRING/RESOLVED 로 바꿨으므로, 저장이 한 건 실패해도 나머지 이벤트와 웹훅은 계속 처리한다
                 # (예외가 밖으로 새면 남은 이벤트는 다음 주기에 다시 나오지 않아 영영 사라진다).
                 try:
@@ -164,7 +170,7 @@ def main() -> None:
         raise SystemExit("MINIWATCH_AUTH 는 '아이디:비밀번호' 형식이어야 합니다.")
     if auth is None and args.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("대시보드가 %s 에 공개되는데 인증이 꺼져 있습니다(MINIWATCH_AUTH 미설정).", args.host)
-    server = create_server(storage, args.host, args.port, auth)
+    server = create_server(storage, args.host, args.port, auth)  # 동시 연결은 기본 64개까지만 받는다(webapp.py)
     log.info("대시보드: http://%s:%d  (종료: Ctrl+C)", args.host, args.port)
     try:
         server.serve_forever()  # 여기서 요청을 계속 기다린다(종료될 때까지 돌아오지 않음)

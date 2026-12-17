@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json  # 웹훅으로 보낼 데이터를 JSON 문자열로 만드는 모듈(dumps). 상대 서버가 이해하는 공통 형식이다.
 import logging  # 경고/오류를 로그로 남기는 모듈. 웹훅 실패 같은 상황을 print 대신 기록한다.
+import time  # 점검 시간대(maintenance)의 시각 문자열을 epoch 초로 바꾼다.
 import operator  # ">" 같은 비교 연산을 함수(operator.gt 등)로 제공. 문자열 ">" 를 실제 비교로 바꾸는 데 쓴다.
 import urllib.request  # 표준 라이브러리 HTTP 클라이언트. 외부 패키지(requests) 없이 웹훅을 보내려고 쓴다.
 from dataclasses import dataclass  # 값을 담는 클래스(__init__ 등)를 자동으로 만들어 주는 데코레이터
@@ -183,6 +184,48 @@ def send_webhook(url: str, event: Event, timeout: float = 5.0) -> None:
         urllib.request.urlopen(req, timeout=timeout).close()  # noqa: S310 (스킴 검증 완료)
     except Exception as e:  # noqa: BLE001
         log.warning("웹훅 전송 실패: %s", type(e).__name__)  # URL(비밀)이 로그에 남지 않도록 예외 종류만 기록
+
+
+@dataclass(frozen=True)
+class MaintenanceWindow:
+    """점검 시간대 1개. 이 시간 동안 해당 대상의 알림 평가를 멈춘다(새 알림도 복구 알림도 내지 않는다).
+
+    start/end 는 서버 로컬 시각의 epoch 초(start <= 지금 < end). target_prefix 가 비어 있으면 모든 대상, 아니면 그 접두사로
+    시작하는 대상만(예: "tcp:10.0.0.5" ). 측정값 저장과 대시보드 표시는 그대로이므로, 가용률에는 점검 중 다운타임이 그대로 포함된다.
+    """
+
+    start: float
+    end: float
+    target_prefix: str = ""
+
+    def covers(self, target: str, now: float) -> bool:
+        """지금(now) 이 대상(target)에 적용되는 점검 시간대 안인지."""
+        return self.start <= now < self.end and target.startswith(self.target_prefix)
+
+
+def maintenance_from_config(config: dict) -> list[MaintenanceWindow]:
+    """config 의 "maintenance" 목록을 MaintenanceWindow 로 바꾼다. 형식 예: {"start": "2026-12-20 02:00", "end": "2026-12-20 04:00"}.
+
+    시각은 "YYYY-MM-DD HH:MM"(서버 로컬 시각). 키 오타·형식 오류·end<=start 는 시작 전에 ValueError 로 알린다.
+    """
+    items = config.get("maintenance", [])
+    if not isinstance(items, list):
+        raise ValueError("maintenance 는 목록이어야 합니다.")
+    out = []
+    for i, m in enumerate(items, start=1):
+        if not isinstance(m, dict) or not set(m) <= {"start", "end", "target_prefix"} or not {"start", "end"} <= set(m):
+            raise ValueError(f"maintenance[{i}] 는 start, end(필수)와 target_prefix(선택)만 가질 수 있습니다.")
+        if not isinstance(m.get("target_prefix", ""), str):
+            raise ValueError(f"maintenance[{i}] 의 target_prefix 는 문자열이어야 합니다.")
+        try:
+            start = time.mktime(time.strptime(m["start"], "%Y-%m-%d %H:%M"))
+            end = time.mktime(time.strptime(m["end"], "%Y-%m-%d %H:%M"))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"maintenance[{i}] 의 start/end 는 'YYYY-MM-DD HH:MM' 형식이어야 합니다.") from None
+        if end <= start:
+            raise ValueError(f"maintenance[{i}] 의 end 는 start 보다 뒤여야 합니다.")
+        out.append(MaintenanceWindow(start, end, m.get("target_prefix", "")))
+    return out
 
 
 def rules_from_config(config: dict) -> list[Rule]:
