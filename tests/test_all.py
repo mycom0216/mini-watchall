@@ -754,3 +754,32 @@ class 재검토_회귀테스트(unittest.TestCase):
         r = subprocess.run([bash, os.path.join(root, "scripts", "linux", "server_check.sh"), "-p", "8000"],
                            capture_output=True, timeout=60, encoding="utf-8", errors="replace")
         self.assertIn("형식 오류", r.stdout)
+
+    def test_HEAD_요청은_헤더만_응답(self):
+        """HEAD 는 GET 과 같은 상태코드·Content-Length 를 주되 본문은 비어 있어야 하고, 인증 규칙도 GET 과 같아야 한다."""
+        import base64
+        import http.client
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            st.save_samples([Sample("n", "up", 1.0)])
+            srv = create_server(st, port=0, auth="u:p")
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                port = srv.server_address[1]
+                tok = "Basic " + base64.b64encode(b"u:p").decode()
+
+                def call(method, path, headers=None):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c.request(method, path, headers=headers or {})
+                    r = c.getresponse(); body = r.read()
+                    out = (r.status, r.getheader("Content-Length"), body); c.close(); return out
+
+                for path, hdr in [("/healthz", None), ("/api/latest", {"Authorization": tok}), ("/", {"Authorization": tok}),
+                                  ("/metrics", {"Authorization": tok}), ("/nope", {"Authorization": tok})]:
+                    g, h = call("GET", path, hdr), call("HEAD", path, hdr)
+                    self.assertEqual((h[0], h[1]), (g[0], g[1]), path)   # 상태코드·길이가 GET 과 같다
+                    self.assertEqual(h[2], b"", path)                    # 본문은 없다
+                    self.assertGreater(len(g[2]), 0, path)
+                self.assertEqual(call("HEAD", "/api/latest")[0], 401)    # 인증 없으면 HEAD 도 401
+            finally:
+                srv.shutdown(); srv.server_close()

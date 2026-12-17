@@ -81,6 +81,7 @@ def make_handler(storage: Storage, auth: str | None = None):
         # 소켓 대기 한도(초). 요청을 보내다 멈춘 연결이 스레드를 영원히 붙잡는 것을 막는다(slowloris 완화).
         # 연결 수 자체를 제한하지는 않는다 → 외부에 공개하려면 리버스 프록시 등 앞단의 보호가 필요하다.
         timeout = 10
+        _head = False   # HEAD 요청이면 True: 헤더(Content-Length 포함)는 GET 과 똑같이 보내고 본문만 생략한다(RFC 9110)
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             """공통 응답 보내기. code=상태코드, body=본문(bytes), ctype=본문 종류(Content-Type). 보안 헤더를 항상 붙인다."""
@@ -95,7 +96,8 @@ def make_handler(storage: Storage, auth: str | None = None):
             # no-store: 브라우저가 응답을 저장하지 않게 해 항상 최신 모니터링 값을 보게 한다.
             self.send_header("Cache-Control", "no-store")
             self.end_headers()  # 헤더 끝(빈 줄)을 알리고 이후부터 본문
-            self.wfile.write(body)
+            if not self._head:
+                self.wfile.write(body)
 
         def _json(self, obj, code: int = 200) -> None:
             """파이썬 객체를 JSON 으로 응답한다. 상태코드 기본 200(성공). charset=utf-8 로 한글이 깨지지 않게 한다."""
@@ -126,7 +128,8 @@ def make_handler(storage: Storage, auth: str | None = None):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if not self._head:
+                    self.wfile.write(body)
                 return  # self.path 예: "/api/series?target=local&name=cpu_percent"
             q = parse_qs(url.query)  # 쿼리스트링을 {"target": ["local"], ...} 로. 값이 "리스트"인 점에 주의(같은 키 반복 허용)
             if url.path in ("/", "/index.html"):
@@ -170,6 +173,11 @@ def make_handler(storage: Storage, auth: str | None = None):
             else:
                 # 404 = Not Found. 허용 목록에 없는 모든 경로(예: "/../../etc/passwd")는 파일을 열지 않고 그냥 404 로 답한다.
                 self._json({"error": "not found"}, 404)
+
+        def do_HEAD(self):  # noqa: N802
+            """HEAD = GET 과 같은 응답에서 본문만 뺀 것. 상태 확인용 프로브·모니터링 도구가 쓴다. 인증·경로 처리는 GET 과 완전히 같다."""
+            self._head = True
+            self.do_GET()
 
         def log_message(self, fmt, *args):  # 접속 로그 소음 제거
             pass  # 기본 동작은 요청마다 콘솔에 한 줄씩 출력. 대시보드가 5초마다 호출하므로 비워서 끈다.
