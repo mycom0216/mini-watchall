@@ -204,8 +204,11 @@ class LimitedServer(ThreadingHTTPServer):
         """빈 자리가 있으면 평소처럼 스레드로 처리하고, 없으면 503 을 보내고 연결을 닫는다."""
         if not self._slots.acquire(blocking=False):
             try:
-                request.settimeout(1)
+                request.settimeout(0.2)   # 접수 루프를 오래 붙잡지 않도록 짧게
                 request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                # 클라이언트가 보낸 요청을 읽지 않은 채 닫으면 운영체제가 연결을 리셋(RST)해서 503 응답이 상대에게 닿지 못할 수 있다.
+                # 그래서 닫기 전에 도착한 요청을 잠깐 읽어 버린다(감사 후 테스트가 간헐적으로 실패해서 발견).
+                request.recv(65536)
             except OSError:
                 pass
             self.shutdown_request(request)
