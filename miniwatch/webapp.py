@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import base64  # Basic 인증 헤더("Authorization: Basic <base64>")의 값을 원래 "아이디:비밀번호" 로 되돌리는 데 쓴다.
 import hmac  # compare_digest: 비밀번호를 "걸린 시간이 같은" 방식으로 비교해, 응답 시간으로 비밀번호를 추측하는 공격(타이밍 공격)을 막는다.
+import re  # Prometheus 지표 이름에서 허용되지 않는 문자를 바꿀 때 쓴다.
 import json  # 파이썬 dict/list 를 JSON 문자열로 바꿔(dumps) API 응답 본문을 만든다.
 import math  # NaN·무한대 요청값을 거부해 잘못된 시계열 조회 시간을 막는다.
 # BaseHTTPRequestHandler = 요청 한 건을 처리하는 클래스의 부모(do_GET 등을 우리가 채운다).
@@ -41,6 +42,24 @@ from .storage import Storage  # 데이터를 읽어 올 저장소
 # __file__ = 이 파이썬 파일의 경로. .parent = 폴더. 거기에 "/" 연산자로 하위 경로를 이어 붙인다(Path 의 문법).
 # 실행 위치(현재 폴더)와 상관없이 항상 miniwatch/static/index.html 을 정확히 찾기 위해 __file__ 기준으로 만든다.
 _INDEX = Path(__file__).parent / "static" / "index.html"
+
+
+def _prometheus_text(latest: list[dict]) -> str:
+    """최신 지표를 Prometheus 텍스트 형식(exposition format 0.0.4)으로 바꾼다. 예: miniwatch_cpu_percent{target="local"} 12.5
+
+    지표 이름은 영문·숫자·밑줄만 남기고(그 외는 _), 라벨 값의 \\ " 줄바꿈은 형식 규칙대로 이스케이프한다.
+    Prometheus 서버와 연동해 본 것은 아니며, 형식만 따랐다.
+    """
+    groups: dict[str, list[dict]] = {}
+    for m in latest:
+        groups.setdefault("miniwatch_" + re.sub(r"[^a-zA-Z0-9_]", "_", m["name"]), []).append(m)
+    lines: list[str] = []
+    for name in sorted(groups):
+        lines.append(f"# TYPE {name} gauge")
+        for m in groups[name]:
+            label = m["target"].replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+            lines.append(f'{name}{{target="{label}"}} {float(m["value"])!r}')
+    return "\n".join(lines) + "\n"
 
 
 def make_handler(storage: Storage, auth: str | None = None):
@@ -115,6 +134,16 @@ def make_handler(storage: Storage, auth: str | None = None):
                 self._json(storage.assets())
             elif url.path == "/api/inspections":
                 self._json(storage.recent_inspections())
+            elif url.path == "/api/sla":
+                try:
+                    hours = float(q.get("hours", ["24"])[0])
+                    if not math.isfinite(hours) or hours <= 0:
+                        raise ValueError("hours 는 0보다 큰 유한한 숫자여야 합니다")
+                except ValueError:
+                    return self._json({"error": "hours 는 0보다 큰 유한한 숫자"}, 400)
+                self._json(storage.availability(min(hours, 168)))   # 최대 7일(기본 보관 기간)
+            elif url.path == "/metrics":
+                self._send(200, _prometheus_text(storage.latest()).encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
             elif url.path == "/api/series":
                 try:
                     target = q["target"][0]  # 첫 번째 값만 사용. 키가 없으면 KeyError

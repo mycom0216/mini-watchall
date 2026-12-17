@@ -21,6 +21,7 @@ import math  # 설정 검증 테스트에서 NaN/무한대를 만들 때 사용
 import os  # 임시 폴더 안의 DB 파일 경로를 만들 때(os.path.join) 사용
 import socket  # TCP 포트를 직접 열고 닫아 UP/DOWN 상태를 재현하려고 사용
 import tempfile  # 테스트가 끝나면 자동 삭제되는 임시 폴더 생성(실제 DB 보호)
+import time  # 가용률 테스트에서 표본 시각을 만들 때 사용
 import threading  # 서버를 백그라운드 스레드로 돌리면서 테스트 코드가 계속 진행되도록 사용
 import unittest  # 파이썬 내장 테스트 프레임워크
 import urllib.error  # 서버가 4xx/5xx 로 답할 때 발생하는 HTTPError 를 잡아 상태코드를 확인하려고 사용
@@ -435,3 +436,168 @@ class 이상탐지테스트(unittest.TestCase):
             smp = [Sample("local", "cpu_percent", 95)]
             events += eng.evaluate(smp + d.observe(smp))
         self.assertEqual([e.state for e in events], ["FIRING"])
+
+
+class 감사후_보강테스트(unittest.TestCase):
+    """외부 감사(독립 검토 + 반박 검증)에서 확정된 문제의 수정과, 그때 추가한 기능을 검증한다."""
+
+    # ---- 설정 검증 (수집 스레드가 조용히 죽던 문제) ----
+    def test_잘못된_설정은_시작_전에_거부한다(self):
+        from miniwatch.__main__ import validate_config
+        bad = [
+            {"anomaly": {"enabled": True, "metrics": ["cpu_percent"], "window": 1}},          # 윈도우가 너무 작음
+            {"rules": [{"name": "r", "metric": "m", "op": "!=", "threshold": 1}]},           # 허용되지 않은 연산자
+            {"rules": [{"name": "r", "metric": "m", "op": ">", "threshold": 1, "foo": 1}]},  # 알 수 없는 키 → TypeError
+            {"rules": [{"name": "r", "metric": "m", "op": ">", "threshold": 1, "for_count": "3"}]},
+            {"rules": [{"name": "r", "metric": "m", "op": ">", "threshold": 1, "for_count": 0}]},
+            {"checks": [{"type": "ftp"}]},
+            {"checks": [{"host": "x"}]},                                                      # type 누락
+            {"checks": [{"type": "tcp", "host": "x", "port": 70000}]},
+            {"checks": [{"type": "tcp", "host": "x", "port": 80, "timeout": -1}]},
+            {"checks": [{"type": "log", "path": "a.log", "pattern": "("}]},                   # 깨진 정규식
+            {"checks": [{"type": "process"}]},
+        ]
+        for cfg in bad:
+            with self.subTest(cfg=cfg):
+                with self.assertRaises((ValueError, TypeError)):
+                    validate_config(cfg)
+        with open(os.path.join(os.path.dirname(__file__), "..", "config.json"), encoding="utf-8") as f:
+            validate_config(json.load(f))   # 저장소의 기본 설정은 통과해야 한다
+
+    def test_점검_하나가_실패해도_나머지_결과는_남는다(self):
+        from miniwatch.collectors import run_checks
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        try:
+            cfg = {"server": {"enabled": False}, "checks": [{"type": "ftp"}, {"type": "tcp", "host": "127.0.0.1", "port": port}]}
+            with self.assertLogs("miniwatch.collectors", level="ERROR"):
+                samples = run_checks(cfg)
+            self.assertEqual({(x.target, x.name): x.value for x in samples}[(f"tcp:127.0.0.1:{port}", "up")], 1.0)
+        finally:
+            s.close()
+
+    # ---- 이상 탐지 NaN ----
+    def test_NaN_은_이상_탐지_기준을_오염시키지_않는다(self):
+        from miniwatch.anomaly import AnomalyDetector
+        d = AnomalyDetector(["cpu"], window=20, min_samples=5)
+        for v in [10, 11, 9, 10, 10, 10]:
+            d.observe([Sample("t", "cpu", v)])
+        self.assertEqual(d.observe([Sample("t", "cpu", float("nan"))]), [])
+        out = d.observe([Sample("t", "cpu", 10)])
+        self.assertEqual(len(out), 1)
+        self.assertFalse(math.isnan(out[0].value))
+
+    # ---- 프로세스 감시 ----
+    def test_프로세스_감시(self):
+        import psutil
+        from miniwatch.collectors import check_process
+        mine = psutil.Process().name()
+        got = {x.name: x.value for x in check_process(mine)}
+        self.assertEqual(got["up"], 1.0)
+        self.assertGreaterEqual(got["proc_count"], 1.0)
+        gone = {x.name: x.value for x in check_process("no-such-process-xyz")}
+        self.assertEqual((gone["up"], gone["proc_count"]), (0.0, 0.0))
+
+    # ---- 로그 감시 ----
+    def test_로그_감시(self):
+        from miniwatch import collectors
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.log")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("ERROR 과거 오류\n")
+            val = lambda: {x.name: x.value for x in collectors.check_log(path, "ERROR")}  # noqa: E731
+            self.assertEqual(val(), {"log_readable": 1.0, "log_matches": 0.0})      # 첫 주기: 과거는 건너뜀
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("INFO ok\nERROR 새 오류 1\nERROR 새 오류 2\nERROR 줄바꿈 아직 없음")
+            self.assertEqual(val()["log_matches"], 2.0)                             # 미완성 마지막 줄은 보류
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("\n")
+            self.assertEqual(val()["log_matches"], 1.0)                             # 완성되면 정확히 한 번만
+            self.assertEqual(val()["log_matches"], 0.0)
+            with open(path, "w", encoding="utf-8") as f:                            # 회전(파일이 작아짐)
+                f.write("ERROR 회전 후\n")
+            self.assertEqual(val()["log_matches"], 1.0)
+            os.remove(path)
+            self.assertEqual(val(), {"log_readable": 0.0})                          # 파일 없음
+            collectors._LOG_OFFSETS.pop(path, None)
+
+    def test_프로세스와_로그가_자산에_등록된다(self):
+        cfg = {"server": {"enabled": False}, "checks": [{"type": "process", "name": "nginx"},
+                                                          {"type": "log", "path": "/var/log/a.log", "pattern": "ERR"}]}
+        self.assertEqual([a[0] for a in list_assets(cfg)], ["proc:nginx", "log:/var/log/a.log"])
+
+    # ---- 가용률(SLA) ----
+    def test_가용률_계산(self):
+        now = time.time()
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            # 10초 간격 10개: 정상 4, 다운 3(장애 1회), 정상 3 → 가용률 70%, 다운 구간 30초
+            for i, v in enumerate([1, 1, 1, 1, 0, 0, 0, 1, 1, 1]):
+                st.save_samples([Sample("tcp:a", "up", v)], ts=now - 100 + i * 10)
+            st.save_samples([Sample("tcp:b", "up", 1)], ts=now - 5)
+            st.save_samples([Sample("tcp:a", "latency_ms", 5)], ts=now - 5)   # up 가 아닌 지표는 무시
+            a, b = st.availability(1)
+            self.assertEqual((a["target"], a["samples"], a["down_samples"], a["incidents"]), ("tcp:a", 10, 3, 1))
+            self.assertEqual(a["availability_pct"], 70.0)
+            self.assertEqual(a["downtime_sec"], 30.0)
+            self.assertEqual(a["mttr_sec"], 30.0)
+            self.assertEqual((b["availability_pct"], b["incidents"], b["mttr_sec"]), (100.0, 0, None))
+            self.assertEqual(st.availability(0.0001), [])                        # 범위 밖이면 비어 있음
+
+    # ---- API: /api/sla, /metrics ----
+    def test_sla_와_metrics_API(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            st.save_samples([Sample("tcp:a", "up", 1), Sample('we"ird\\x', "cpu.percent", 2.5)])
+            server = create_server(st, "127.0.0.1", 0)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            try:
+                with urllib.request.urlopen(base + "/api/sla?hours=1") as r:
+                    self.assertEqual(json.load(r)[0]["availability_pct"], 100.0)
+                for bad in ("0", "-1", "nan", "inf", "abc"):
+                    with self.subTest(hours=bad):
+                        with self.assertRaises(urllib.error.HTTPError) as e:
+                            urllib.request.urlopen(base + f"/api/sla?hours={bad}")
+                        self.assertEqual(e.exception.code, 400)
+                        e.exception.close()
+                with urllib.request.urlopen(base + "/metrics") as r:
+                    self.assertTrue(r.headers["Content-Type"].startswith("text/plain"))
+                    text = r.read().decode("utf-8")
+                self.assertIn("# TYPE miniwatch_up gauge", text)
+                self.assertIn('miniwatch_up{target="tcp:a"} 1.0', text)
+                self.assertIn('miniwatch_cpu_percent{target="we\\"ird\\\\x"} 2.5', text)   # 지표 이름·라벨 이스케이프
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_metrics_도_인증_대상이다(self):
+        with tempfile.TemporaryDirectory() as d:
+            server = create_server(Storage(os.path.join(d, "t.db")), "127.0.0.1", 0, "u:p")
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                for path in ("/metrics", "/api/sla"):
+                    with self.assertRaises(urllib.error.HTTPError) as e:
+                        urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}{path}")
+                    self.assertEqual(e.exception.code, 401)
+                    e.exception.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    # ---- 셸 스크립트 인젝션 ----
+    def test_server_check_는_인자로_명령을_실행하지_않는다(self):
+        import shutil
+        import subprocess
+        bash = shutil.which("bash")
+        if bash is None or "system32" in bash.lower():
+            self.skipTest("사용할 수 있는 bash 가 없음")
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with tempfile.TemporaryDirectory() as d:
+            marker = os.path.join(d, "pwned")
+            payload = f"127.0.0.1;touch {marker.replace(chr(92), '/')};#:80"
+            subprocess.run([bash, os.path.join(root, "scripts", "linux", "server_check.sh"), "-p", payload],
+                           capture_output=True, timeout=60, cwd=d)
+            self.assertFalse(os.path.exists(marker), "주입된 명령이 실행되었다")

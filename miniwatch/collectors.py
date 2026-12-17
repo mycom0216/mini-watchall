@@ -31,11 +31,16 @@
 # 타입 힌트를 문자열처럼 미뤄 해석. 덕분에 "str | None" 같은 최신 표기를 오래된 파이썬에서도 쓸 수 있다.
 from __future__ import annotations
 
+import logging  # 점검 하나가 실패해도 나머지를 계속 돌리려고, 실패 원인을 로그로 남긴다.
+import os  # 로그 파일 크기를 확인한다(os.path.getsize).
+import re  # 로그 감시의 정규식 패턴 매칭
 import socket  # 네트워크 연결(소켓)을 직접 다루는 저수준 모듈. TCP 연결 시도와 DNS 조회에 쓴다.
 import time  # 시간 측정용. time.perf_counter 로 응답 시간(지연)을 잰다.
 import urllib.error  # urllib 이 던지는 예외(HTTPError, URLError)들. HTTP 실패 종류를 구분하려고 쓴다.
 import urllib.request  # 표준 라이브러리 HTTP 클라이언트. 외부 패키지 없이 웹 요청을 보내려고 쓴다.
 from dataclasses import dataclass  # 값 묶음 클래스를 자동 생성해 주는 데코레이터
+
+from functools import lru_cache  # 같은 정규식을 주기마다 다시 컴파일하지 않으려고 캐시한다.
 
 import psutil  # 외부 패키지: CPU/메모리/디스크 같은 시스템 자원 정보를 OS 에 상관없이 읽어 준다(pip install psutil)
 
@@ -180,6 +185,115 @@ def check_dns(hostname: str) -> list[Sample]:
         return [Sample(target, "up", 0.0)]
 
 
+# ---- 프로세스·로그 감시 (와치올의 서버 관리·통합 로그 관리 영역을 작게 연습한 것) ----
+log = logging.getLogger("miniwatch.collectors")
+_LOG_OFFSETS: dict[str, int] = {}   # 로그 파일별로 "어디까지 읽었는지"(바이트 위치). 메모리에만 있어 재시작하면 초기화된다.
+_LOG_READ_LIMIT = 1024 * 1024        # 한 주기에 읽는 최대 크기(1 MiB). 로그가 폭증해도 수집 루프가 오래 멈추지 않게 한다.
+
+
+@lru_cache(maxsize=64)
+def _compile(pattern: str) -> "re.Pattern[str]":
+    return re.compile(pattern)
+
+
+def check_process(name: str) -> list[Sample]:
+    """이름이 같은 프로세스가 실행 중인지 확인한다. up(1=실행 중/0=없음)과 proc_count(개수)를 돌려준다.
+
+    이름 비교는 대소문자를 구분하지 않고, Windows 의 ".exe" 는 붙여도 되고 안 붙여도 된다.
+    psutil.process_iter 중 프로세스가 사라지거나 권한이 없으면 그 항목만 건너뛴다.
+    """
+    want = name.lower()
+    count = 0
+    for proc in psutil.process_iter(["name"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        if pname == want or pname == want + ".exe":
+            count += 1
+    target = f"proc:{name}"
+    return [Sample(target, "up", 1.0 if count else 0.0), Sample(target, "proc_count", float(count))]
+
+
+def check_log(path: str, pattern: str) -> list[Sample]:
+    """로그 파일에 "새로 추가된 줄" 중 패턴(정규식)에 맞는 줄 수(log_matches)를 센다. 읽을 수 있으면 log_readable=1.
+
+    - 첫 주기에는 기존 내용을 건너뛰고 현재 끝 위치만 기억한다(과거 오류로 바로 알림이 나지 않게).
+    - 파일이 이전보다 작아졌으면 회전·삭제 후 재생성으로 보고 처음부터 읽는다.
+    - 아직 줄바꿈이 오지 않은 마지막 줄은 다음 주기로 미룬다(한 줄이 두 번 세어지는 것을 막는다).
+    - 파일이 없거나 읽을 수 없으면 log_readable=0 만 돌려준다.
+    """
+    target = f"log:{path}"
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        _LOG_OFFSETS.pop(path, None)
+        return [Sample(target, "log_readable", 0.0)]
+    offset = _LOG_OFFSETS.get(path)
+    if offset is None:
+        _LOG_OFFSETS[path] = size
+        return [Sample(target, "log_readable", 1.0), Sample(target, "log_matches", 0.0)]
+    if size < offset:
+        offset = 0
+    start = max(offset, size - _LOG_READ_LIMIT)
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read(size - start)
+    except OSError:
+        return [Sample(target, "log_readable", 0.0)]
+    cut = data.rfind(b"\n")
+    complete = data[:cut + 1] if cut >= 0 else b""
+    _LOG_OFFSETS[path] = start + len(complete)
+    rx = _compile(pattern)
+    matches = sum(1 for line in complete.decode("utf-8", errors="replace").splitlines() if rx.search(line))
+    return [Sample(target, "log_readable", 1.0), Sample(target, "log_matches", float(matches))]
+
+
+# 점검 종류별 필수 키. validate_checks 와 run_checks 가 같은 기준을 쓴다.
+_REQUIRED = {"tcp": ("host", "port"), "http": ("url",), "dns": ("host",), "process": ("name",), "log": ("path", "pattern")}
+
+
+def validate_checks(config: dict) -> None:
+    """checks 설정을 시작하기 전에 검사한다. 잘못되면 어느 항목이 왜 틀렸는지 ValueError 로 알린다.
+
+    이 검사가 없으면 오타 하나가 수집 주기마다 예외를 일으켜 아무 데이터도 저장되지 않는데도
+    대시보드는 정상처럼 떠 있게 된다(감사에서 재현된 문제).
+    """
+    checks = config.get("checks", [])
+    if not isinstance(checks, list):
+        raise ValueError("checks 는 목록이어야 합니다.")
+    for i, c in enumerate(checks, start=1):
+        if not isinstance(c, dict) or c.get("type") not in _REQUIRED:
+            raise ValueError(f"checks[{i}] 의 type 은 {', '.join(_REQUIRED)} 중 하나여야 합니다.")
+        kind = c["type"]
+        for key in _REQUIRED[kind]:
+            v = c.get(key)
+            if isinstance(v, bool) or not isinstance(v, (str, int)) or v == "":
+                raise ValueError(f"checks[{i}]({kind}) 에 '{key}' 값이 필요합니다.")
+        if kind == "tcp":
+            try:
+                ok = 1 <= int(c["port"]) <= 65535
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise ValueError(f"checks[{i}](tcp) 의 port 는 1~65535 정수여야 합니다.")
+        if "timeout" in c:
+            t = c["timeout"]
+            if isinstance(t, bool) or not isinstance(t, (int, float)) or not (0 < t < 3600):
+                raise ValueError(f"checks[{i}] 의 timeout 은 0보다 큰 숫자여야 합니다.")
+        if kind == "http" and "expect_status" in c:
+            try:
+                int(c["expect_status"])
+            except (TypeError, ValueError):
+                raise ValueError(f"checks[{i}](http) 의 expect_status 는 정수여야 합니다.") from None
+        if kind == "log":
+            try:
+                re.compile(str(c["pattern"]))
+            except re.error as exc:
+                raise ValueError(f"checks[{i}](log) 의 pattern 이 올바른 정규식이 아닙니다: {exc}") from None
+
+
 def list_assets(config: dict) -> list[tuple[str, str, str]]:
     """설정(config)에서 감시 대상 "자산(asset)" 목록을 만든다. 반환: (target, kind, 설명) 목록.
 
@@ -198,6 +312,10 @@ def list_assets(config: dict) -> list[tuple[str, str, str]]:
             assets.append((f"http:{c['url']}", "http", f"HTTP 서비스 {c['url']}"))
         elif c["type"] == "dns":
             assets.append((f"dns:{c['host']}", "dns", f"DNS 조회 {c['host']}"))
+        elif c["type"] == "process":
+            assets.append((f"proc:{c['name']}", "process", f"프로세스 {c['name']}"))
+        elif c["type"] == "log":
+            assets.append((f"log:{c['path']}", "log", f"로그 감시 {c['path']} (패턴 {c['pattern']})"))
     return assets
 
 
@@ -210,14 +328,20 @@ def run_checks(config: dict) -> list[Sample]:
     if config.get("server", {}).get("enabled", True):
         samples += collect_server()  # list += list : 오른쪽 리스트의 원소를 뒤에 이어 붙인다
     for c in config.get("checks", []):
-        kind = c["type"]
-        # c.get("timeout", 2.0): 설정에 timeout 이 없으면 각 점검 함수의 기본값과 같은 값을 쓴다.
-        if kind == "tcp":
-            samples += check_tcp(c["host"], int(c["port"]), c.get("timeout", 2.0))
-        elif kind == "http":
-            samples += check_http(c["url"], c.get("timeout", 3.0), int(c.get("expect_status", 200)))
-        elif kind == "dns":
-            samples += check_dns(c["host"])
-        else:
-            raise ValueError(f"알 수 없는 점검 종류: {kind}")
+        try:
+            kind = c["type"]
+            if kind == "tcp":
+                samples += check_tcp(c["host"], int(c["port"]), c.get("timeout", 2.0))
+            elif kind == "http":
+                samples += check_http(c["url"], c.get("timeout", 3.0), int(c.get("expect_status", 200)))
+            elif kind == "dns":
+                samples += check_dns(c["host"])
+            elif kind == "process":
+                samples += check_process(c["name"])
+            elif kind == "log":
+                samples += check_log(c["path"], c["pattern"])
+            else:
+                raise ValueError(f"알 수 없는 점검 종류: {kind}")
+        except Exception:  # noqa: BLE001  점검 하나의 오류가 나머지 점검 결과까지 버리지 않게 한다
+            log.exception("점검 실패(이 항목만 건너뜀): %r", c)
     return samples

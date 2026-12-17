@@ -33,7 +33,7 @@ import time  # 시스템 시각과 독립적인 경과 시간(time.monotonic)을
 
 from .alerts import AlertEngine, rules_from_config, send_webhook  # 알림 규칙 평가·웹훅 전송
 from .anomaly import detector_from_config  # 통계 기반 이상 탐지(선택, config 의 anomaly)
-from .collectors import list_assets, run_checks  # 감시 대상 목록 생성, 점검 1회 수행
+from .collectors import list_assets, run_checks, validate_checks  # 감시 대상 목록 생성, 점검 1회 수행
 from .storage import Storage  # SQLite 저장소
 from .webapp import create_server  # 웹 대시보드/API 서버 생성
 
@@ -64,6 +64,18 @@ def runtime_settings(config: dict) -> tuple[float, float]:
         return value
 
     return positive_finite("interval_sec", 10), positive_finite("retention_days", 7)
+
+
+def validate_config(config: dict) -> None:
+    """실행 전에 설정 전체를 검사한다. 하나라도 잘못되면 ValueError(또는 TypeError)로 알린다.
+
+    이전에는 규칙·이상 탐지 설정 오류가 수집 스레드 안에서 터져, 수집은 조용히 멈췄는데 대시보드와 /healthz 는
+    정상으로 보이는 문제가 있었다(감사에서 재현). 이제 main() 이 스레드를 띄우기 전에 이 함수를 먼저 호출한다.
+    """
+    runtime_settings(config)
+    validate_checks(config)
+    AlertEngine(rules_from_config(config))   # 규칙 이름 오타(TypeError)·연산자·for_count 검사
+    detector_from_config(config)             # anomaly 설정 검사
 
 
 def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인이 끝나면 함께 종료된다
@@ -129,8 +141,8 @@ def main() -> None:
         config = json.load(f)
     # 설정이 잘못되었으면 수집 스레드나 DB 를 시작하기 전에 명확한 오류로 종료한다.
     try:
-        runtime_settings(config)
-    except ValueError as exc:
+        validate_config(config)
+    except (ValueError, TypeError) as exc:
         raise SystemExit(f"잘못된 설정: {exc}") from exc
 
     storage = Storage(args.db)

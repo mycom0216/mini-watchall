@@ -7,7 +7,8 @@
     { "type": "tcp",  "host": "127.0.0.1", "port": 8080, "timeout": 2 },
     { "type": "tcp",  "host": "127.0.0.1", "port": 59999, "timeout": 1 },
     { "type": "http", "url": "http://127.0.0.1:8080/healthz", "expect_status": 200 },
-    { "type": "dns",  "host": "example.com" }
+    { "type": "dns",  "host": "example.com" },
+    { "type": "process", "name": "python" }
   ],
   "rules": [
     { "name": "high-cpu",     "metric": "cpu_percent",  "op": ">",  "threshold": 85, "for_count": 3, "severity": "warning" },
@@ -15,6 +16,7 @@
     { "name": "disk-almost-full", "metric": "disk_percent", "op": ">", "threshold": 90, "for_count": 1, "severity": "critical" },
     { "name": "service-down", "metric": "up", "op": "==", "threshold": 0, "for_count": 2, "severity": "critical" },
     { "name": "slow-response","metric": "latency_ms",   "op": ">",  "threshold": 500, "for_count": 3, "severity": "warning" },
+    { "name": "log-errors",   "metric": "log_matches",  "op": ">",  "threshold": 0,  "for_count": 1, "severity": "warning" },
     { "name": "cpu-anomaly",  "metric": "cpu_percent_zscore", "op": ">", "threshold": 4, "for_count": 2, "severity": "warning" },
     { "name": "latency-anomaly", "metric": "latency_ms_zscore", "op": ">", "threshold": 4, "for_count": 2, "severity": "warning" }
   ]

@@ -56,6 +56,13 @@ class Rule:
     severity: str = "warning"
     target_prefix: str = ""  # 대상 필터 (예: "tcp:" 는 TCP 점검에만 적용). 빈 문자열이면 전체
 
+    def __post_init__(self):
+        """규칙 값을 만들 때 검사한다. 잘못된 값은 알림 평가 중이 아니라 시작 직후 오류로 드러나게 한다."""
+        if isinstance(self.for_count, bool) or not isinstance(self.for_count, int) or self.for_count < 1:
+            raise ValueError(f"규칙 {self.name!r}: for_count 는 1 이상의 정수여야 합니다.")
+        if isinstance(self.threshold, bool) or not isinstance(self.threshold, (int, float)) or self.threshold != self.threshold:
+            raise ValueError(f"규칙 {self.name!r}: threshold 는 숫자여야 합니다.")
+
     def violated(self, value: float) -> bool:
         """측정값이 규칙을 위반하는지(True). 연산자는 _OPS 화이트리스트에 있는 것만 가능."""
         return _OPS[self.op](value, self.threshold)

@@ -58,8 +58,8 @@ class AnomalyDetector:
         """
         out: list[Sample] = []
         for s in samples:
-            if s.name not in self.metrics:
-                continue
+            if s.name not in self.metrics or not math.isfinite(s.value):
+                continue  # NaN·무한대가 기준에 섞이면 이후 z 가 모두 NaN 이 되므로(감사에서 재현) 건너뛴다
             hist = self._hist[(s.target, s.name)]
             if len(hist) >= self.min_samples:
                 mean = sum(hist) / len(hist)

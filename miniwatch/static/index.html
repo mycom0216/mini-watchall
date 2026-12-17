@@ -50,6 +50,8 @@
   <section><h2>대상 상태 (카드를 클릭하면 그래프 표시)</h2><div class="cards" id="cards"></div></section>
   <!-- canvas = 선·도형을 코드로 그리는 "도화지" 요소. width/height 는 그림 해상도(픽셀) -->
   <section><h2>추이 그래프 <span id="sel"></span></h2><canvas id="chart" width="900" height="180"></canvas></section>
+  <section><h2>서비스 가용률 (최근 24시간, up 지표 기반 추정)</h2>
+    <table><thead><tr><th>대상</th><th>가용률(%)</th><th>표본</th><th>장애 횟수</th><th>다운타임(초)</th><th>평균 복구(초)</th></tr></thead><tbody id="sla"></tbody></table></section>
   <section><h2>감시 대상(자산)</h2>
     <table><thead><tr><th>대상</th><th>종류</th><th>설명</th></tr></thead><tbody id="assets"></tbody></table></section>
   <section><h2>예방점검 이력 (scripts/precheck.py --save-db)</h2>
@@ -105,7 +107,7 @@ async function refresh() {
     card.append(t, v);
     // 클릭하면 대표 지표의 그래프를 본다 (서버: cpu, 그 외: latency, 없으면 up)
     // ("키 in 객체" = 그 키가 객체에 있는지 검사. 삼항 연산자 "조건 ? A : B" 를 겹쳐 우선순위대로 고른다)
-    const name = "cpu_percent" in metrics ? "cpu_percent" : ("latency_ms" in metrics ? "latency_ms" : "up");
+    const name = "cpu_percent" in metrics ? "cpu_percent" : ("latency_ms" in metrics ? "latency_ms" : ("up" in metrics ? "up" : Object.keys(metrics)[0]));
     card.onclick = () => { selected = { target, name }; drawChart(); };  // 클릭 이벤트 처리기(화살표 함수)
     cards.append(card);
     if (!selected) selected = { target, name };  // 처음 로드될 때는 첫 카드를 자동 선택해 그래프가 비어 보이지 않게 한다
@@ -118,6 +120,8 @@ async function refresh() {
     const body = document.getElementById(id); body.replaceChildren();
     for (const r of rows) { const tr = el("tr"); for (const c of cols) tr.append(el("td", c(r))); body.append(tr); }
   };
+  fill("sla", await getJSON("/api/sla?hours=24"), [r => r.target, r => r.availability_pct.toFixed(2), r => String(r.samples),
+    r => String(r.incidents), r => String(r.downtime_sec), r => r.mttr_sec === null ? "-" : String(r.mttr_sec)]);
   fill("assets", await getJSON("/api/assets"), [r => r.target, r => r.kind, r => r.description]);
   fill("insp", await getJSON("/api/inspections"), [r => fmt(r.ts), r => r.level, r => r.item, r => r.detail]);
 

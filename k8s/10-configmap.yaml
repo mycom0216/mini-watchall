@@ -22,6 +22,7 @@ data:
       "interval_sec": 10,
       "retention_days": 7,
       "server": { "enabled": true },
+      "anomaly": { "enabled": true, "metrics": ["cpu_percent", "latency_ms"], "window": 30, "min_samples": 10 },
       "checks": [
         { "type": "tcp",  "host": "127.0.0.1", "port": 8000, "timeout": 2 },
         { "type": "http", "url": "http://127.0.0.1:8000/healthz", "expect_status": 200 },
@@ -32,6 +33,8 @@ data:
         { "name": "high-memory",  "metric": "mem_percent",  "op": ">",  "threshold": 90, "for_count": 3, "severity": "warning" },
         { "name": "disk-almost-full", "metric": "disk_percent", "op": ">", "threshold": 90, "for_count": 1, "severity": "critical" },
         { "name": "service-down", "metric": "up", "op": "==", "threshold": 0, "for_count": 2, "severity": "critical" },
-        { "name": "slow-response","metric": "latency_ms",   "op": ">",  "threshold": 500, "for_count": 3, "severity": "warning" }
+        { "name": "slow-response","metric": "latency_ms",   "op": ">",  "threshold": 500, "for_count": 3, "severity": "warning" },
+        { "name": "cpu-anomaly",  "metric": "cpu_percent_zscore", "op": ">", "threshold": 4, "for_count": 2, "severity": "warning" },
+        { "name": "latency-anomaly", "metric": "latency_ms_zscore", "op": ">", "threshold": 4, "for_count": 2, "severity": "warning" }
       ]
     }

@@ -208,6 +208,39 @@ class Storage:
             )
             return [dict(r) for r in rows]
 
+    def availability(self, hours: float = 24) -> list[dict]:
+        """대상별 가용률(서비스 수준) 요약. 최근 hours 시간의 up 지표(1=정상, 0=다운)로 계산한다.
+
+        반환 항목: target, samples(표본 수), down_samples, availability_pct(정상 표본 비율 %), incidents(정상→다운 전환 횟수.
+        구간이 다운으로 시작해도 1회), downtime_sec(다운 표본부터 다음 표본까지의 시간 합), mttr_sec(평균 복구 시간, 장애가 없으면 None).
+
+        한계(추정치): 수집 주기가 일정하다는 가정의 표본 기반 값이다. 모니터링 자체가 멈춰 표본 간격이 길게 벌어진 구간이
+        다운으로 부풀려지지 않도록, 한 간격은 그 대상의 중앙값 간격의 10배까지만 센다. 실제 SLA 계약 산정용이 아니다.
+        """
+        since = time.time() - hours * 3600
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT target, ts, value FROM metrics WHERE name='up' AND ts>=? ORDER BY target, ts", (since,)).fetchall()
+        per: dict[str, list[tuple[float, float]]] = {}
+        for r in rows:
+            per.setdefault(r["target"], []).append((r["ts"], r["value"]))
+        out = []
+        for target in sorted(per):
+            pts = per[target]
+            gaps = sorted(b[0] - a[0] for a, b in zip(pts, pts[1:]))
+            cap = (gaps[len(gaps) // 2] * 10) if gaps else 0.0
+            down = [v == 0 for _, v in pts]
+            incidents = sum(1 for i, d in enumerate(down) if d and (i == 0 or not down[i - 1]))
+            downtime = sum(min(pts[i + 1][0] - pts[i][0], cap) for i in range(len(pts) - 1) if down[i])
+            n_down = sum(down)
+            out.append({
+                "target": target, "samples": len(pts), "down_samples": n_down,
+                "availability_pct": round(100.0 * (len(pts) - n_down) / len(pts), 3),
+                "incidents": incidents, "downtime_sec": round(downtime, 1),
+                "mttr_sec": round(downtime / incidents, 1) if incidents else None,
+            })
+        return out
+
     def recent_alerts(self, limit: int = 50) -> list[dict]:
         """최근 알림 이력 limit 건(최신순). 대시보드 "최근 알림" 표에 쓰인다."""
         with closing(self._connect()) as db:

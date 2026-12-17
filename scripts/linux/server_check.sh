@@ -94,7 +94,13 @@ fi
 # timeout 2 = 2초 안에 안 되면 포기(방화벽이 패킷을 조용히 버리면 끝없이 기다리므로).
 for hp in "${PORTS[@]+"${PORTS[@]}"}"; do        # 배열이 비어 있어도 -u 옵션에서 오류가 나지 않게 하는 관용 표기
   host="${hp%:*}"; port="${hp##*:}"              # ${변수%:*} = 마지막 ':' 뒤를 제거, ${변수##*:} = 마지막 ':' 앞을 제거
-  if timeout 2 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
+  # 보안: 호스트·포트를 bash -c 문자열에 끼워 넣으면 -p '127.0.0.1;명령#:80' 같은 입력이 그대로 실행된다(감사에서 재현).
+  # 그래서 (1) 허용 문자만 통과시키고 (2) 값은 명령 문자열이 아니라 위치 인자($1,$2)로 넘긴다.
+  if ! [[ "$host" =~ ^[A-Za-z0-9._:-]+$ && "$port" =~ ^[0-9]{1,5}$ ]]; then
+    report FAIL "TCP $hp" "형식 오류: 호스트는 영문·숫자·.-_: 만, 포트는 숫자만 허용(-p 호스트:포트)"
+    continue
+  fi
+  if timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null; then
     report PASS "TCP $host:$port" "연결 성공"
   else
     report WARN "TCP $host:$port" "연결 실패 → 서비스 중지 또는 방화벽 확인 필요"

@@ -23,7 +23,7 @@ mini-watchall은 CPU·메모리·디스크 사용률과 TCP·HTTP·DNS 점검 �
 
 ## 검증 사실과 제한
 
-로컬 Windows Python 3.14: 테스트 23개 실행, 22개 통과, Bash 미설치로 Bash 문법 테스트 1개 건너뜀. 코드 커밋 `1ca7816`의 [GitHub Actions run #6](https://github.com/mycom0216/mini-watchall/actions/runs/49626310394)은 Python 3.10~3.14, Bash, Docker, kind 작업이 모두 통과했습니다. Linux·Docker·kind 확인은 CI의 일회성 실행 환경에서 이루어졌으며, 실제 고객망·운영 클러스터·상용 네트워크 장비는 검증하지 않았습니다.
+(이 문장은 코드 커밋 `1ca7816` 시점의 기록이며, 현재 저장소는 기능 추가로 로컬 테스트 38개가 모두 통과합니다.) 당시: 테스트 23개 실행, 22개 통과, Bash 미설치로 Bash 문법 테스트 1개 건너뜀. 코드 커밋 `1ca7816`의 [GitHub Actions run #6](https://github.com/mycom0216/mini-watchall/actions/runs/49626310394)은 Python 3.10~3.14, Bash, Docker, kind 작업이 모두 통과했습니다. Linux·Docker·kind 확인은 CI의 일회성 실행 환경에서 이루어졌으며, 실제 고객망·운영 클러스터·상용 네트워크 장비는 검증하지 않았습니다.
 
 ## 지원 서류에 넣기 전 확인할 개인 사실
 

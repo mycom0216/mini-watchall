@@ -15,6 +15,8 @@
 - `validate_submission.py`: PDF·PPTX·HWPX 구조와 필수 문구 검사
 - `THIRD_PARTY_NOTICES.md`, `LICENSES/Apache-2.0.txt`: HWPX 빈 스켈레톤 라이선스 고지
 
+> **주의:** 이 폴더의 문서는 커밋 `731e2de` 기준(테스트 23개, 이상 탐지·가용률·프로세스/로그 감시 이전)입니다. 최신 코드 기준의 제출용 포트폴리오는 저장소의 `docs/portfolio/` 입니다.
+
 ## 사실 범위
 
 프로젝트 기능은 mini-watchall 코드와 문서에서 확인했습니다. GitHub Actions run 49664436874는 저장소 main 커밋에서 completed/success로 표시됐습니다. CI 결과는 일회성 자동 검증이며 고객망이나 운영 클러스터 검증을 의미하지 않습니다.
