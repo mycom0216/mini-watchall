@@ -893,3 +893,12 @@ class ConfigRobustnessTest(unittest.TestCase):
                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertIn("요약:", r.stdout)
+
+    def test_도움말_cp949_콘솔에서도_출력(self):
+        """--help 문구에 cp949 로 못 쓰는 문자(긴 줄표 등)가 있으면 한국어 Windows 콘솔에서 죽는다. 두 진입점 모두 확인."""
+        import subprocess, sys
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for cmd in ([sys.executable, os.path.join(root, "scripts", "precheck.py"), "--help"],
+                    [sys.executable, "-m", "miniwatch", "--help"]):
+            r = subprocess.run(cmd, capture_output=True, cwd=root, env={**os.environ, "PYTHONIOENCODING": "cp949"})
+            self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))

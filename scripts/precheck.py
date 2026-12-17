@@ -142,7 +142,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="설치 전 환경 사전 점검")
     p.add_argument("--config", default="config.json")
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--save-db", metavar="DB경로", help="점검 결과를 SQLite(inspections 테이블)에 저장 — 대시보드의 예방점검 이력에 표시")
+    p.add_argument("--save-db", metavar="DB경로", help="점검 결과를 SQLite(inspections 테이블)에 저장 - 대시보드의 예방점검 이력에 표시")
     args = p.parse_args()
 
     check_python()
