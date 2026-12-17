@@ -383,3 +383,55 @@ class WebApiAndRuntimeTest(unittest.TestCase):
 # 이 파일을 직접 실행(python tests/test_all.py)했을 때 테스트를 시작한다.
 if __name__ == "__main__":
     unittest.main()
+
+
+class 이상탐지테스트(unittest.TestCase):
+    """통계 기반 이상 탐지(anomaly.py) 검증. 머신러닝이 아니라 이동 윈도우 z-score 임을 전제로 한다."""
+
+    def test_충분히_쌓이기_전에는_값을_내지_않는다(self):
+        from miniwatch.anomaly import AnomalyDetector
+        d = AnomalyDetector(["cpu_percent"], window=10, min_samples=5)
+        for _ in range(5):  # 5번째 관측까지는 과거 값이 5개 미만이라 결과 없음
+            self.assertEqual(d.observe([Sample("local", "cpu_percent", 10)]), [])
+        self.assertEqual(len(d.observe([Sample("local", "cpu_percent", 10)])), 1)  # 6번째부터 판단
+
+    def test_평소와_다른_급등만_큰_z값을_가진다(self):
+        from miniwatch.anomaly import AnomalyDetector
+        d = AnomalyDetector(["cpu_percent"], window=30, min_samples=10)
+        for v in [10, 11, 9, 10, 12, 8, 10, 11, 9, 10]:
+            d.observe([Sample("local", "cpu_percent", v)])
+        calm = d.observe([Sample("local", "cpu_percent", 11)])[0]
+        spike = d.observe([Sample("local", "cpu_percent", 90)])[0]
+        self.assertEqual(spike.name, "cpu_percent_zscore")
+        self.assertLess(calm.value, 2)
+        self.assertGreater(spike.value, 10)
+
+    def test_대상과_지표별로_따로_기억하고_다른_지표는_무시한다(self):
+        from miniwatch.anomaly import AnomalyDetector
+        d = AnomalyDetector(["latency_ms"], window=10, min_samples=3)
+        for _ in range(3):
+            d.observe([Sample("a", "latency_ms", 5), Sample("b", "latency_ms", 500), Sample("a", "up", 1)])
+        out = {s.target: s.value for s in d.observe([Sample("a", "latency_ms", 5), Sample("b", "latency_ms", 500)])}
+        self.assertEqual(out, {"a": 0.0, "b": 0.0})  # b 의 500 은 b 에게는 평소 값이다
+
+    def test_잘못된_설정은_시작_전에_거부한다(self):
+        from miniwatch.anomaly import AnomalyDetector, detector_from_config
+        for kw in ({"window": 2}, {"window": 10, "min_samples": 11}, {"min_std": 0}, {"min_std": float("nan")}, {"freeze_z": 0}):
+            with self.assertRaises(ValueError):
+                AnomalyDetector(["x"], **kw)
+        with self.assertRaises(ValueError):
+            detector_from_config({"anomaly": {"metrics": []}})
+        self.assertIsNone(detector_from_config({}))
+        self.assertIsNone(detector_from_config({"anomaly": {"enabled": False, "metrics": ["x"]}}))
+
+    def test_급등이_이어지면_기존_알림_엔진이_FIRING_한다(self):
+        from miniwatch.anomaly import AnomalyDetector
+        d = AnomalyDetector(["cpu_percent"], window=30, min_samples=5)
+        eng = AlertEngine([Rule("cpu-anomaly", "cpu_percent_zscore", ">", 4, for_count=2)])
+        for v in [10, 11, 9, 10, 10]:
+            eng.evaluate(d.observe([Sample("local", "cpu_percent", v)]))
+        events = []
+        for _ in range(2):  # 급등 2번 연속 → for_count=2 충족
+            smp = [Sample("local", "cpu_percent", 95)]
+            events += eng.evaluate(smp + d.observe(smp))
+        self.assertEqual([e.state for e in events], ["FIRING"])

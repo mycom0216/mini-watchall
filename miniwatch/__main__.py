@@ -32,6 +32,7 @@ import threading  # 스레드 = 한 프로그램 안에서 동시에 도는 작�
 import time  # 시스템 시각과 독립적인 경과 시간(time.monotonic)을 계산해 수집 간격을 맞춘다.
 
 from .alerts import AlertEngine, rules_from_config, send_webhook  # 알림 규칙 평가·웹훅 전송
+from .anomaly import detector_from_config  # 통계 기반 이상 탐지(선택, config 의 anomaly)
 from .collectors import list_assets, run_checks  # 감시 대상 목록 생성, 점검 1회 수행
 from .storage import Storage  # SQLite 저장소
 from .webapp import create_server  # 웹 대시보드/API 서버 생성
@@ -76,6 +77,7 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
     스레드가 조용히 죽는다. 그래서 아래에서 모든 예외를 잡아 로그만 남기고 계속 돈다.
     """
     engine = AlertEngine(rules_from_config(config))
+    detector = detector_from_config(config)  # None 이면 이상 탐지 꺼짐
     # 웹훅 URL 은 비밀값이므로 환경변수에서만 읽는다 (설정 파일/코드에 저장 금지)
     # 웹훅(webhook) = 사건이 생기면 서버가 지정된 URL 로 HTTP 요청을 보내 알려 주는 방식(Slack 알림 등).
     webhook = os.environ.get("MINIWATCH_WEBHOOK_URL", "")
@@ -88,6 +90,8 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
         started = time.monotonic()
         try:
             samples = run_checks(config)
+            if detector is not None:
+                samples = samples + detector.observe(samples)  # <지표>_zscore 를 덧붙여 기존 규칙으로 평가
             storage.save_samples(samples)
             # evaluate 는 "상태가 바뀐 것"만 Event 로 돌려준다(FIRING 발생 / RESOLVED 복구).
             for ev in engine.evaluate(samples):

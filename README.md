@@ -26,6 +26,7 @@
 | 알림 통지(선택) | 웹훅(Slack/Teams 호환 JSON). URL 은 환경변수로만 주입 |
 | 이력 저장 | SQLite, 보관기간(retention) 지난 데이터 자동 삭제 |
 | IT 자산·예방점검 | 감시 대상을 assets 테이블에 등록, `precheck.py --save-db` 로 점검 이력 저장 후 대시보드에 표시 |
+| 이상 탐지(선택) | 최근 값의 평균·표준편차 대비 z-score 를 `<지표>_zscore` 로 만들어 기존 알림 규칙으로 평가. **머신러닝이 아닌 기초 통계**이며 와치텍 AIOps 의 예측·자동 대응은 구현하지 않음 |
 | 실행 설정 보호 | 수집 주기·보관 기간의 0·음수·NaN·무한대 등 잘못된 값을 시작 전에 거부 |
 
 ## 2. 구조도
@@ -52,6 +53,7 @@
 |---|---|
 | `miniwatch/collectors.py` | 측정(서버·네트워크). 실패도 `up=0` 으로 기록 |
 | `miniwatch/alerts.py` | 임계치 규칙 + 상태 기계 + 웹훅 |
+| `miniwatch/anomaly.py` | 통계 기반 이상 탐지(이동 윈도우 z-score), `config.json` 의 `anomaly` 로 켜고 끔 |
 | `miniwatch/storage.py` | SQLite 저장/조회 |
 | `miniwatch/webapp.py` | 읽기 전용 JSON API + 대시보드 서빙 |
 | `miniwatch/__main__.py` | 수집 루프와 웹 서버 결합, 진입점 |
@@ -214,6 +216,7 @@ python -m unittest discover -s tests -t . -v
 
 ## 8. 한계
 - 단일 호스트·단일 프로세스 구조(고가용성/다중 서버 수집 없음). 대시보드 인증은 **선택 기능**(환경변수 `MINIWATCH_AUTH=아이디:비밀번호` 로 Basic 인증)이며 기본은 로컬 전용(127.0.0.1)입니다. Basic 인증은 HTTPS 가 아니면 평문과 같아 **HTTPS(리버스 프록시·Ingress TLS)는 직접 구현하지 않았습니다**. 사용자 계정·권한 구분도 없습니다.
+- 이상 탐지는 이동 윈도우 z-score 뿐이며 재시작하면 기준이 초기화됩니다. 이상값은 기준에 학습하지 않아 영구적인 수준 변화는 계속 알림이 납니다. 예측·자동 대응(AIOps)은 없습니다.
 - 시계열 저장은 SQLite 라 대규모에는 부적합.
 - Docker·쿠버네티스·리눅스 Bash 는 개발 PC 가 아니라 **GitHub Actions 의 Ubuntu 러너(일회용 가상 서버)에서 검증**했습니다. 실제 현장 서버·운영 클러스터에서 돌려 본 것은 아닙니다.
 - 장애 재현은 localhost 환경 기준이며, 실제 고객망(방화벽·프록시·다중 서버)에서의 검증은 하지 못했습니다.
