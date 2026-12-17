@@ -31,6 +31,7 @@
   .card { background: #1e293b; border-radius: 8px; padding: 12px; border-left: 5px solid #475569; cursor: pointer; }
   .card.up { border-left-color: #22c55e; } .card.down { border-left-color: #ef4444; }
   /* word-break: 긴 대상 이름(URL 등)이 카드 밖으로 넘치지 않고 줄바꿈되게 한다 */
+  .card .m { cursor: pointer; border-bottom: 1px dotted #64748b; } .card .m.on { color: #38bdf8; border-bottom-color: #38bdf8; }
   .card .t { font-size: 13px; word-break: break-all; } .card .v { font-size: 12px; color: #94a3b8; margin-top: 6px; }
   /* ".up .badge" = up 클래스를 가진 요소 "안의" badge. 정상이면 초록, 다운이면 빨강 글자 */
   .badge { font-weight: bold; } .up .badge { color: #22c55e; } .down .badge { color: #ef4444; }
@@ -106,8 +107,13 @@ async function refresh() {
     // 아래: up 을 제외한 지표를 "이름=값" 문자열로 만들어 공백 두 칸으로 이어 붙인다.
     //   filter(([k]) => k !== "up") = 조건에 맞는 것만 남김 / map(...) = 각 원소를 변환 / join = 문자열로 합침
     //   `${k}=${x}` 는 템플릿 문자열(백틱 ` 안에서 ${}로 값을 끼워 넣는 문법)
-    const v = el("div", Object.entries(metrics).filter(([k]) => k !== "up")
-      .map(([k, x]) => `${k}=${x}`).join("  "), "v");
+    // 지표 이름=값 을 각각 눌러서 볼 수 있는 작은 조각(span)으로 만든다. 눌러서 그 지표(예: cpu_percent_zscore)의 그래프를 본다.
+    const v = el("div", undefined, "v");
+    for (const [k, x] of Object.entries(metrics).filter(([k]) => k !== "up")) {
+      const m = el("span", `${k}=${x}`, "m" + (selected && selected.target === target && selected.name === k ? " on" : ""));
+      m.onclick = ev => { ev.stopPropagation(); selected = { target, name: k }; drawChart(); };  // stopPropagation: 카드 전체 클릭(대표 지표)과 구분
+      v.append(m, document.createTextNode("  "));
+    }
     card.append(t, v);
     if (age > 300) v.append(document.createTextNode(`  (마지막 수집 ${Math.round(age / 60)}분 전)`));
     // 클릭하면 대표 지표의 그래프를 본다 (서버: cpu, 그 외: latency, 없으면 up)
@@ -145,6 +151,7 @@ async function refresh() {
 async function drawChart() {
   if (!selected) return;
   document.getElementById("sel").textContent = `- ${selected.target} / ${selected.name} (최근 30분)`;
+  document.querySelectorAll(".card .m").forEach(e => e.classList.toggle("on", e.closest(".card").querySelector(".t").textContent.endsWith(selected.target) && e.textContent.startsWith(selected.name + "=")));
   // encodeURIComponent: 대상 이름에 들어 있는 ":" "/" "?" 같은 특수문자를 안전한 %XX 형태로 바꿔 URL 을 깨뜨리지 않게 한다.
   const data = await getJSON(`/api/series?target=${encodeURIComponent(selected.target)}&name=${encodeURIComponent(selected.name)}&minutes=30`);
   // getContext("2d") = 2차원 그리기 도구(펜)를 얻는다. g 로 선/글자를 그린다.
@@ -154,14 +161,14 @@ async function drawChart() {
   const xs = data.map(d => d.ts), ys = data.map(d => d.value);
   // x0~x1: 시간 범위, y1: 값의 최댓값(최소 1 보장 → 모든 값이 0 일 때 0 으로 나누는 오류를 막음).
   // Math.min(...xs) 의 "..." 는 배열을 낱개 인자로 펼치는 스프레드 문법. pad = 그래프 가장자리 여백(픽셀).
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, 1), pad = 24;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, 1), y0 = Math.min(...ys, 0), pad = 24;  // y0: 음수 값(예: z-score)도 그래프 안에 그리려고 최솟값을 0 이하로 잡는다
   g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.beginPath();
   data.forEach((d, i) => {
     // 값 → 화면 좌표 변환: (값 - 최솟값) / (범위) 로 0~1 비율을 구한 뒤 도화지 크기에 곱한다.
     // "|| 1" : 시간 범위가 0 (점이 같은 시각)이면 0 으로 나누는 것을 막는다.
     // y 는 화면에서 아래로 갈수록 커지므로 "높이 - ..." 로 뒤집어 값이 클수록 위에 그려지게 한다.
     const x = pad + (d.ts - x0) / ((x1 - x0) || 1) * (c.width - 2 * pad);
-    const y = c.height - pad - d.value / y1 * (c.height - 2 * pad);
+    const y = c.height - pad - (d.value - y0) / (y1 - y0) * (c.height - 2 * pad);
     i ? g.lineTo(x, y) : g.moveTo(x, y);  // 첫 점(i=0)은 펜을 옮기기만(moveTo), 나머지는 선을 이어 그린다(lineTo)
   });
   g.stroke();

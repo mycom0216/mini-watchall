@@ -154,6 +154,17 @@ def main(shot: str, sha: str, ci_url: str, ci_jobs: int) -> None:
     st += [P("3. 추가한 기능과 확인 방법", "h1"), table(c["features"], [26, 84, 60])]
     st += [P("4. 실행 화면", "h1"), RLImage(str(dash), width=170 * mm, height=170 * mm * dh / dw), P("그림 2. " + c["caption"], "cap"),
            P("장애 재현 시나리오(docs/RUNBOOK.md)", "h2")] + bullets(c["scenario"])
+    st += [P("4-1. 시나리오별 실행 화면", "h1"), P(c["screens_note"]), table(c["scenario_results"], [28, 34, 70, 38])]
+    cells, caps = [], []
+    for fn, ttl, cap in c["screens"]:
+        im = Image.open(OUT / "screens" / fn)
+        w = 80 * mm
+        cells.append([RLImage(str(OUT / "screens" / fn), width=w, height=w * im.height / im.width), P("<b>" + ttl + "</b><br/>" + cap, "cap")])
+    for i in range(0, len(cells), 2):
+        pair = cells[i:i + 2]
+        t = Table([[x[0] for x in pair], [x[1] for x in pair]], colWidths=[85 * mm] * len(pair))
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        st += [KeepTogether([t]), Spacer(1, 3 * mm)]
     st += [P("5. 직접 겪고 고친 문제", "h1"), table(c["problems"], [56, 56, 58])]
     st += [P("6. 독립 검토(감사)와 반영", "h1"), P(c["audit_intro"]), table(c["audit"], [30, 140])]
     st += [P("7. 이상 탐지(AI 활용 연습)", "h1"), P(c["anomaly_intro"]), table(c["anomaly"], [26, 144])]

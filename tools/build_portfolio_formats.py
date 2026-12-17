@@ -162,6 +162,15 @@ def build_pptx(f, c) -> Path:
     add_text(s, 9.1, 3.9, 3.8, 0.4, "장애 재현 시나리오", 12, True, BLUE)
     add_bullets(s, 9.1, 4.3, 3.8, c["scenario"], 10, 4)
 
+    table_slides(prs, "4-1. 시나리오별 실행 결과", c["scenario_results"], [2.2, 2.6, 4.6, 2.7], 11, intro=c["screens_note"])
+    for k in range(0, len(c["screens"]), 2):
+        s = new_slide(prs, f"4-2. 시나리오별 실행 화면 ({k // 2 + 1}/{(len(c['screens']) + 1) // 2})")
+        for j, (fn, ttl, cap) in enumerate(c["screens"][k:k + 2]):
+            x = 0.6 + j * 6.15
+            s.shapes.add_picture(str(OUT / "screens" / fn), Inches(x + 0.9), Inches(1.15), height=Inches(4.0))
+            add_text(s, x, 5.2, 5.9, 0.3, ttl, 12, True, BLUE)
+            add_text(s, x, 5.5, 5.9, 1.4, cap, 10)
+
     table_slides(prs, "5. 직접 겪고 고친 문제", c["problems"], [4.1, 4.0, 4.0], 11)
     table_slides(prs, "6. 독립 검토(감사)와 반영", c["audit"], [2.4, 9.7], 11, intro=c["audit_intro"])
     table_slides(prs, "7. 이상 탐지(AI 활용 연습)", c["anomaly"], [2.0, 10.1], 12, intro=c["anomaly_intro"])
@@ -230,6 +239,10 @@ def hwpx_blocks(f, c) -> list[tuple[str, str]]:
     tbl(c["features"])
     b += [("heading", "4. 실행 화면"), ("body", c["caption"] + " (화면 이미지는 PDF·PPTX 판에 있습니다.)"), ("subheading", "장애 재현 시나리오")]
     b += [("bullet", t) for t in c["scenario"]]
+    b += [("heading", "4-1. 시나리오별 실행 결과"), ("body", c["screens_note"])]
+    tbl(c["scenario_results"])
+    b += [("subheading", "시나리오별 실행 화면 목록 (이미지는 PDF·PPTX 판에 있습니다)")]
+    b += [("bullet", f"{ttl}: {cap}") for _, ttl, cap in c["screens"]]
     b += [("heading", "5. 직접 겪고 고친 문제")]
     tbl(c["problems"])
     b += [("heading", "6. 독립 검토(감사)와 반영"), ("body", c["audit_intro"])]
