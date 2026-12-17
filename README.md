@@ -11,6 +11,7 @@
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 장애 3종 재현·원인 분석·대응 절차서 |
 | [docs/CUSTOMER_GUIDE.md](docs/CUSTOMER_GUIDE.md) | 비전문가용 대시보드 사용 안내 |
 | [docs/RESUME_SUMMARY.md](docs/RESUME_SUMMARY.md) | 이력서·면접용 요약 |
+| [docs/portfolio/](docs/portfolio/) | **제출용 포트폴리오(4쪽 PDF)**. `python tools/build_portfolio.py <대시보드캡처.png>` 로 재생성 |
 | [docs/deliverables/20261216_watchtek/](docs/deliverables/20261216_watchtek/) | 최신 통합 프로젝트 문서(PDF·HWPX), 18장 발표자료(PPTX·PDF), 생성 코드와 다이어그램. HWPX는 한글 편집용 표준 문서이며 구형 HWP 바이너리는 포함하지 않음 |
 | [docs/deliverables/](docs/deliverables/) | 이전 문서 버전: PDF·PPTX 각 7종 |
 
