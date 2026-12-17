@@ -219,15 +219,47 @@ def build_pptx() -> Path:
 
 
 # ---------------------------------------------------------------- HWPX
+HWPX_LINE_PT = 380.0  # 한 줄 폭(문서 본문 약 425pt 에서 글꼴 차이를 고려해 여유를 둔 값)
+_PT = {"title": 16, "heading": 16, "subtitle": 11, "subheading": 11, "body": 10, "bullet": 10, "sub": 10}
+
+
+def wrap_line(text: str, size: float, limit: float) -> list[str]:
+    """글자 폭을 실측해 한 줄에 들어가도록 나눈다. 가능하면 공백에서 끊는다.
+    HWPX 의 줄 배치 정보는 문단당 한 줄뿐이라, 한 문단이 여러 줄이면 겹쳐 보인다 → 미리 한 줄씩 문단으로 나눈다."""
+    lines, cur, cur_w, last_space = [], "", 0.0, -1
+    for ch in text:
+        w = _REG.getlength(ch) * size / 100
+        if cur_w + w > limit and cur:
+            if last_space > 0:
+                lines.append(cur[:last_space].rstrip())
+                cur = cur[last_space:].lstrip()
+            else:
+                lines.append(cur)
+                cur = ""
+            cur_w = sum(_REG.getlength(c) * size / 100 for c in cur)
+            last_space = -1
+        cur += ch
+        cur_w += w
+        if ch == " ":
+            last_space = len(cur) - 1
+    if cur:
+        lines.append(cur)
+    return lines
+
+
 def hwpx_blocks() -> list[tuple[str, str]]:
     b: list[tuple[str, str]] = [("title", "mini-watchall 포트폴리오"), ("subtitle", "서버·네트워크 통합 모니터링 프로젝트"),
                                 ("body", "지원 분야: IT 엔지니어(신입) · 네트워크 / 서버 / 쿠버네티스 / 보안"), ("body", "저장소: " + REPO)]
-    b += [("bullet", f"{k}: {v}") for k, v in SUMMARY]
+    b += [("heading", "프로젝트 요약")]
+    for k, v in SUMMARY:
+        b += [("subheading", k), ("sub", v)]
 
     def tbl(rows):
+        """표 한 행 = 굵은 제목 줄 하나 + 나머지 칸을 '머리글: 내용' 들여쓴 줄로."""
         head = rows[0]
         for r in rows[1:]:
-            b.append(("bullet", " / ".join(f"{h}: {c}" for h, c in zip(head, r))))
+            b.append(("subheading", r[0]))
+            b.extend(("sub", f"{h}: {c}") for h, c in zip(head[1:], r[1:]))
 
     b += [("heading", "1. 만든 이유와 직무 연결"), ("body", INTRO)]
     tbl(MAPPING)
@@ -262,15 +294,25 @@ def build_hwpx() -> Path:
     with zipfile.ZipFile(SKELETON) as z:
         parts = {n: z.read(n) for n in z.namelist()}
     root = ET.fromstring(parts["Contents/section0.xml"])
-    for i, (kind, text) in enumerate(hwpx_blocks(), start=1):
+    paras: list[tuple[str, str]] = []
+    for kind, text in hwpx_blocks():
+        first_prefix = "- " if kind == "bullet" else ""
+        indent = "   " if kind in ("sub", "bullet") else ""
+        size = _PT[kind]
+        pieces = wrap_line(first_prefix + text if kind == "bullet" else text, size, HWPX_LINE_PT - (14 if indent else 0))
+        for n, piece in enumerate(pieces):
+            if kind == "bullet" and n > 0:
+                piece = "  " + piece
+            paras.append((kind, indent + piece if kind == "sub" else piece))
+    for i, (kind, text) in enumerate(paras, start=1):
         p = ET.SubElement(root, f"{{{hp}}}p", {"id": str(4000000000 + i), "paraPrIDRef": "0", "styleIDRef": "0",
                                                "pageBreak": "0", "columnBreak": "0", "merged": "0"})
         style = "5" if kind in ("title", "heading") else "6" if kind in ("subtitle", "subheading") else "0"
         run = ET.SubElement(p, f"{{{hp}}}run", {"charPrIDRef": style})
         t = ET.SubElement(run, f"{{{hp}}}t", {"{http://www.w3.org/XML/1998/namespace}space": "preserve"})
-        t.text = ("- " if kind == "bullet" else "") + text
+        t.text = text
         arr = ET.SubElement(p, f"{{{hp}}}linesegarray")
-        size = "1600" if style == "5" else "1000"
+        size = "1600" if style == "5" else "1100" if style == "6" else "1000"
         ET.SubElement(arr, f"{{{hp}}}lineseg", {"textpos": "0", "vertpos": "0", "vertsize": size, "textheight": size,
                                                 "baseline": "850", "spacing": "600", "horzpos": "0", "horzsize": "42520", "flags": "393216"})
     parts["Contents/section0.xml"] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
