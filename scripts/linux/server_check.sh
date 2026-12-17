@@ -100,6 +100,8 @@ for hp in "${PORTS[@]+"${PORTS[@]}"}"; do        # 배열이 비어 있어도 -u
     report FAIL "TCP $hp" "형식 오류: 호스트는 영문·숫자·.-_: 만, 포트는 숫자만 허용(-p 호스트:포트)"
     continue
   fi
+  # 작은따옴표 안의 $1 $2 는 안쪽 bash 가 위치 인자로 확장하는 것이 의도다(바깥 셸이 확장하면 주입이 가능해진다).
+  # shellcheck disable=SC2016
   if timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null; then
     report PASS "TCP $host:$port" "연결 성공"
   else

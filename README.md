@@ -114,12 +114,12 @@ python -m miniwatch --config config.json
 
 **대시보드 인증(선택)**: 외부에 공개할 때만 `MINIWATCH_AUTH=아이디:비밀번호` 환경변수를 설정해 실행하면 Basic 인증이 켜집니다(`/healthz` 는 헬스체크용이라 제외). Basic 은 HTTPS 가 아니면 평문과 같으므로 TLS 를 제공하는 프록시 뒤에서만 쓰세요. 기본(미설정)은 인증 없는 로컬 전용입니다.
 
-**Docker(선택)**: `docker compose up --build`. 이 PC 에는 Docker 가 없어 로컬에서는 못 돌렸지만, **GitHub Actions 에서 `Dockerfile` 빌드 → 컨테이너 실행 → `/healthz` 응답 → 사용자 UID 1000(비 root) 확인까지 통과했습니다.** `docker-compose.yml` 자체는 CI 에서 실행하지 않았습니다(미검증). 컨테이너 안에서는 호스트가 아닌 컨테이너 자원이 측정됩니다.
+**Docker(선택)**: `docker compose up --build`. 이 PC 에는 Docker CLI 만 설치돼 있고 Docker 엔진이 실행 중이 아니어서 로컬에서는 못 돌렸지만, **GitHub Actions 에서 `Dockerfile` 빌드 → 컨테이너 실행 → `/healthz` 응답 → 사용자 UID 1000(비 root) 확인까지 통과했습니다.** `docker-compose.yml` 자체는 CI 에서 실행하지 않았습니다(미검증). 컨테이너 안에서는 호스트가 아닌 컨테이너 자원이 측정됩니다.
 
 
 ### 쿠버네티스 배포 (kind 클러스터 배포 확인 · 운영 클러스터는 미검증)
 
-> 이 PC 에는 `kubectl`·`kind`·Docker 가 없어 로컬에서는 못 돌렸습니다. 대신 **GitHub Actions 가 임시 kind 클러스터를 만들어 `kubectl apply -k k8s` 로 배포하고**, Pod 가 Ready(재시작 0회)가 되는지, `/healthz` 와 앱의 TCP·HTTP·DNS 자체 점검이 모두 up=1 인지, `k8s_diag.sh` 가 실행되는지 확인했습니다. 이 과정에서 `command` 누락으로 Pod 가 기동하지 못하는 **실제 오류를 찾아 고쳤습니다**(YAML 구조 테스트로는 잡히지 않던 오류).
+> 이 PC 에는 `kind` 가 없고 Docker 엔진이 실행 중이 아니어서(`kubectl` 과 Docker CLI 는 설치돼 있음) 로컬 클러스터 배포는 못 돌렸습니다. 대신 **GitHub Actions 가 임시 kind 클러스터를 만들어 `kubectl apply -k k8s` 로 배포하고**, Pod 가 Ready(재시작 0회)가 되는지, `/healthz` 와 앱의 TCP·HTTP·DNS 자체 점검이 모두 up=1 인지, `k8s_diag.sh` 가 실행되는지 확인했습니다. 이 과정에서 `command` 누락으로 Pod 가 기동하지 못하는 **실제 오류를 찾아 고쳤습니다**(YAML 구조 테스트로는 잡히지 않던 오류).
 > **NetworkPolicy 도 실제로 확인했습니다**: ① 같은 네임스페이스 Pod → 앱은 응답(허용) ② 다른 네임스페이스 Pod → 앱은 시간 초과(차단) ③ 앱 Pod 안에서 DNS 이름 해석은 되지만 API 서버 443 포트 접속은 시간 초과(egress 차단) ④ **정책을 지우면 ②③이 모두 열리고, 다시 적용하면 다시 막힘**(차단이 정책 때문임을 대조로 증명).
 > **미검증:** 운영용 클러스터(EKS/GKE 등)·Ingress·영구 저장소, kind 기본 네트워크 플러그인(kindnet) 외 CNI(Calico 등)에서의 정책 동작.
 
