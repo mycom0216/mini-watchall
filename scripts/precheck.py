@@ -118,8 +118,14 @@ def check_targets(config: dict) -> None:
         elif c["type"] == "http":
             from urllib.parse import urlparse  # URL 을 쪼개 호스트/포트를 얻는 도구
             u = urlparse(c["url"])
-            # URL 에 포트가 없으면 스킴 기본 포트 사용: https=443, http=80. (A or B: A 가 비어 있으면 B)
-            host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+            try:
+                # URL 에 포트가 없으면 스킴 기본 포트 사용: https=443, http=80. (A or B: A 가 비어 있으면 B)
+                host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+            except ValueError:  # 포트가 숫자가 아니거나 범위를 벗어남
+                host = None
+            if not host:
+                report("FAIL", "설정 파일", f"http 점검 URL 이 올바르지 않습니다(호스트/포트 확인): {c['url']}")
+                continue
         else:
             continue  # dns 같은 포트 연결 개념이 없는 점검은 건너뜀
         try:

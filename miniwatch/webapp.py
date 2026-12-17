@@ -1,7 +1,7 @@
 """웹 서버: JSON API + 정적 대시보드. 표준 라이브러리(http.server)만 사용한다.
 
 [이 파일이 하는 일] 저장된 데이터를 브라우저/외부 도구가 볼 수 있게 HTTP 로 제공한다.
-[입력] HTTP GET 요청 (/, /healthz, /api/latest, /api/series, /api/alerts, /api/assets, /api/inspections)
+[입력] HTTP GET 요청 (/, /healthz, /api/latest, /api/series, /api/alerts, /api/assets, /api/inspections, /api/sla, /metrics)
 [출력] HTML 1개(static/index.html) 또는 JSON
 [연결되는 파일] storage.py(데이터 조회), static/index.html(화면), __main__.py(서버 기동)
 

@@ -277,10 +277,13 @@ def validate_checks(config: dict) -> None:
     이 검사가 없으면 오타 하나가 수집 주기마다 예외를 일으켜 아무 데이터도 저장되지 않는데도
     대시보드는 정상처럼 떠 있게 된다(감사에서 재현된 문제).
     """
+    if not isinstance(config, dict):
+        raise ValueError("설정 파일의 최상위는 JSON 객체({...})여야 합니다.")
     checks = config.get("checks", [])
     if not isinstance(checks, list):
         raise ValueError("checks 는 목록이어야 합니다.")
     seen_logs: set[str] = set()
+    seen_targets: set[tuple] = set()   # 같은 대상을 두 번 점검하면 /metrics 에 같은 시리즈가 중복되고 알림 연속 횟수가 이중으로 센다
     for i, c in enumerate(checks, start=1):
         if not isinstance(c, dict) or c.get("type") not in _REQUIRED:
             raise ValueError(f"checks[{i}] 의 type 은 {', '.join(_REQUIRED)} 중 하나여야 합니다.")
@@ -298,6 +301,13 @@ def validate_checks(config: dict) -> None:
                 ok = False
             if not ok:
                 raise ValueError(f"checks[{i}](tcp) 의 port 는 1~65535 정수여야 합니다.")
+        ident = {"tcp": lambda: (c["host"], int(c["port"])), "http": lambda: c["url"],
+                 "dns": lambda: c["host"], "process": lambda: c["name"]}.get(kind)
+        if ident is not None:
+            key = (kind, ident())
+            if key in seen_targets:
+                raise ValueError(f"checks[{i}]({kind}) 가 앞선 항목과 같은 대상입니다. 중복 점검은 지표가 겹치므로 하나만 두세요.")
+            seen_targets.add(key)
         if "timeout" in c:
             t = c["timeout"]
             if isinstance(t, bool) or not isinstance(t, (int, float)) or not (0 < t < 3600):

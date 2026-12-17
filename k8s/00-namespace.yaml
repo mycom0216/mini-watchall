@@ -4,7 +4,7 @@
 #
 # 이 파일: 네임스페이스(namespace) = 한 클러스터 안에서 자원을 묶는 "폴더". 이 프로젝트의 모든 자원을 miniwatch 안에 넣어
 #          다른 프로그램과 섞이지 않게 하고, 정리할 때도 이 네임스페이스만 지우면 된다.
-# [검증 상태] kubectl/kind 가 없는 PC 에서 작성했다. 문법 구조는 Python 테스트로 확인했지만 실제 클러스터 배포는 하지 못했다.
+# [검증 상태] kubectl/kind 가 없는 PC 에서 작성했다. 문법 구조는 Python 테스트로 확인했고, 실제 클러스터 배포는 CI 의 kind 클러스터에서 확인한다(.github/workflows/ci.yml 의 kubernetes 작업).
 apiVersion: v1          # 이 종류(Namespace)가 속한 API 버전. 쿠버네티스 기본(core) 자원은 v1
 kind: Namespace         # 만들 자원의 종류
 metadata:

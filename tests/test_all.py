@@ -861,3 +861,35 @@ class 완성도_보강테스트(unittest.TestCase):
                 srv.shutdown(); srv.server_close()
             with self.assertRaises(ValueError):
                 create_server(Storage(os.path.join(d, "u.db")), port=0, max_connections=0)
+
+
+class ConfigRobustnessTest(unittest.TestCase):
+    """중복 점검 항목·최상위가 객체가 아닌 설정을 시작 전에 거부하는지 확인한다."""
+
+    def test_duplicate_check_rejected(self):
+        from miniwatch.collectors import validate_checks
+        c = {"type": "tcp", "host": "127.0.0.1", "port": 1}
+        with self.assertRaises(ValueError):
+            validate_checks({"checks": [c, dict(c)]})
+        with self.assertRaises(ValueError):
+            validate_checks({"checks": [{"type": "http", "url": "http://a/"}, {"type": "http", "url": "http://a/"}]})
+        validate_checks({"checks": [c, {"type": "tcp", "host": "127.0.0.1", "port": 2}]})  # 대상이 다르면 허용
+
+    def test_non_object_config_rejected(self):
+        from miniwatch.collectors import validate_checks
+        with self.assertRaises(ValueError):
+            validate_checks([1])
+
+    def test_precheck_bad_http_url_no_crash(self):
+        import subprocess, sys, tempfile, json as _j
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for cfg in ({"checks": [{"type": "http", "url": "http://localhost:abc/x"}]}, [1]):
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "c.json")
+                with open(p, "w", encoding="utf-8") as f:
+                    _j.dump(cfg, f)
+                r = subprocess.run([sys.executable, os.path.join(root, "scripts", "precheck.py"), "--config", p, "--port", "59871"],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=root,
+                                   env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn("요약:", r.stdout)
