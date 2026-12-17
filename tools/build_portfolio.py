@@ -129,7 +129,7 @@ def page_deco(c, doc):
 
 def crop_dashboard(src: Path, dst: Path) -> tuple[int, int]:
     im = Image.open(src)
-    h = min(im.height, 780)   # 카드·그래프·가용률 표까지
+    h = min(im.height, 756)   # 카드·그래프·가용률 표까지
     im.crop((0, 0, im.width, h)).save(dst)
     return im.width, h
 
