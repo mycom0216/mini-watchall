@@ -20,8 +20,15 @@ import time  # sleep(대기)용
 # sys.argv = 실행할 때 입력한 단어 목록. [0]=스크립트 이름, [1]=첫 번째 인자, [2]=두 번째 인자.
 # "A if 조건 else B" 한 줄 표현으로 "인자가 있으면 그 값, 없으면 기본값"을 고른다.
 # 기본 40초/40초: 알림 발생(2회 연속×10초 주기=약 20초)과 복구를 한 사이클 안에 볼 수 있는 길이
-UP_SEC = float(sys.argv[1]) if len(sys.argv) > 1 else 40
-DOWN_SEC = float(sys.argv[2]) if len(sys.argv) > 2 else 40
+_USAGE = "사용법: python scripts/demo_service.py [정상 초=40] [중단 초=40]   (127.0.0.1:8080 에서 정상/중단을 반복하는 가짜 서비스)"
+if any(a in ("-h", "--help") for a in sys.argv[1:]):
+    print(_USAGE)
+    sys.exit(0)
+try:
+    UP_SEC = float(sys.argv[1]) if len(sys.argv) > 1 else 40
+    DOWN_SEC = float(sys.argv[2]) if len(sys.argv) > 2 else 40
+except ValueError:
+    sys.exit("숫자를 입력하세요. " + _USAGE)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

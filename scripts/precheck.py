@@ -152,7 +152,7 @@ def main() -> int:
         check_resources(psutil)
     check_listen_port(args.port)
     try:
-        with open(args.config, encoding="utf-8") as f:  # with: 파일을 읽고 나면 자동으로 닫는다
+        with open(args.config, encoding="utf-8-sig") as f:  # with: 파일을 읽고 나면 자동으로 닫는다
             check_targets(json.load(f))
     except (OSError, json.JSONDecodeError) as e:  # 파일이 없거나(OSError) JSON 문법 오류(JSONDecodeError)
         report("FAIL", "설정 파일", f"{args.config} 읽기 실패: {type(e).__name__}")

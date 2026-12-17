@@ -91,6 +91,8 @@ async function refresh() {
   const ages = {};
   for (const m of latest) { (byTarget[m.target] ||= {})[m.name] = m.value; (ages[m.target] ||= {})[m.name] = m.age_sec || 0; }
 
+  // 선택한 대상·지표가 사라졌으면(수집 대상 삭제 등) 선택을 풀어, 아래에서 첫 카드가 다시 자동 선택되게 한다.
+  if (selected && !(byTarget[selected.target] && selected.name in byTarget[selected.target])) selected = null;
   const cards = document.getElementById("cards");
   cards.replaceChildren();  // 기존 카드를 모두 지운다(그렇지 않으면 5초마다 카드가 계속 쌓인다)
   // Object.entries(객체) = [[키, 값], ...] 배열. "const [target, metrics]" 는 각 쌍을 두 변수로 바로 풀어 받는 구조분해 문법.
@@ -99,6 +101,7 @@ async function refresh() {
     // (=== 0 : up 이 정확히 0 일 때만 다운. up 지표가 아예 없으면 undefined 라서 정상(up)으로 표시된다)
     const isDown = metrics.up === 0;
     const card = el("div", undefined, "card " + (isDown ? "down" : "up"));
+    card.dataset.target = target;  // 강조 표시를 대상 이름 "정확히 일치"로 찾기 위한 표식(이름 끝부분만 같은 다른 대상과 구분)
     // 가장 오래된 값이 5분을 넘었으면 수집이 멈춘 것일 수 있으니 표시한다(마지막 값이 "정상"처럼 계속 남아 보이는 것을 방지).
     const age = Math.max(...Object.values(ages[target]));
     if (age > 300) card.style.opacity = "0.5";
@@ -111,6 +114,7 @@ async function refresh() {
     const v = el("div", undefined, "v");
     for (const [k, x] of Object.entries(metrics).filter(([k]) => k !== "up")) {
       const m = el("span", `${k}=${x}`, "m" + (selected && selected.target === target && selected.name === k ? " on" : ""));
+      m.dataset.name = k;
       m.onclick = ev => { ev.stopPropagation(); selected = { target, name: k }; drawChart(); };  // stopPropagation: 카드 전체 클릭(대표 지표)과 구분
       v.append(m, document.createTextNode("  "));
     }
@@ -148,12 +152,15 @@ async function refresh() {
 }
 
 // drawChart: 선택된 지표의 최근 30분 시계열을 받아 canvas 에 꺾은선 그래프로 그린다.
+let drawSeq = 0;  // 그래프 요청 번호: 응답이 순서가 뒤바뀌어 도착해도 가장 최근 요청의 결과만 그리기 위함
 async function drawChart() {
   if (!selected) return;
+  const mySeq = ++drawSeq, want = selected;
   document.getElementById("sel").textContent = `- ${selected.target} / ${selected.name} (최근 30분)`;
-  document.querySelectorAll(".card .m").forEach(e => e.classList.toggle("on", e.closest(".card").querySelector(".t").textContent.endsWith(selected.target) && e.textContent.startsWith(selected.name + "=")));
+  document.querySelectorAll(".card .m").forEach(e => e.classList.toggle("on", e.closest(".card").dataset.target === selected.target && e.dataset.name === selected.name));
   // encodeURIComponent: 대상 이름에 들어 있는 ":" "/" "?" 같은 특수문자를 안전한 %XX 형태로 바꿔 URL 을 깨뜨리지 않게 한다.
-  const data = await getJSON(`/api/series?target=${encodeURIComponent(selected.target)}&name=${encodeURIComponent(selected.name)}&minutes=30`);
+  const data = await getJSON(`/api/series?target=${encodeURIComponent(want.target)}&name=${encodeURIComponent(want.name)}&minutes=30`);
+  if (mySeq !== drawSeq) return;  // 기다리는 사이 더 새로운 요청이 시작됐으면 이 결과는 버린다(제목과 그림이 어긋나지 않게)
   // getContext("2d") = 2차원 그리기 도구(펜)를 얻는다. g 로 선/글자를 그린다.
   const c = document.getElementById("chart"), g = c.getContext("2d");
   g.clearRect(0, 0, c.width, c.height);  // 이전 그림 지우기

@@ -103,6 +103,14 @@ class AlertEngine:
         # 현재 FIRING 상태인 (규칙, 대상) 집합. 집합(set)은 "있는지 없는지"를 빠르게 확인하고 중복을 자동으로 막는다.
         self._firing: set[tuple[str, str]] = set()
 
+    def reset_streaks(self, targets: set[str]) -> None:
+        """평가에서 빠진 대상(예: 점검 시간대)의 '연속 위반' 횟수를 0 으로 되돌린다. FIRING 상태는 건드리지 않는다.
+
+        빼지 않으면 점검 전의 위반과 점검 후의 위반이 이어 붙어, 점검이 끝난 직후 위반 1번만으로 'N회 연속' 알림이 날 수 있다.
+        """
+        for key in [k for k in self._streak if k[1] in targets]:
+            self._streak[key] = 0
+
     def evaluate(self, samples: list[Sample]) -> list[Event]:
         """이번 수집 주기의 측정값으로 규칙을 평가하고, 상태가 바뀐 것만 이벤트로 반환.
 

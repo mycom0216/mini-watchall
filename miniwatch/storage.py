@@ -236,7 +236,7 @@ class Storage:
         for target in sorted(per):
             pts = per[target]
             gaps = sorted(b[0] - a[0] for a, b in zip(pts, pts[1:]))
-            cap = (gaps[len(gaps) // 2] * 10) if gaps else 0.0
+            cap = (gaps[len(gaps) // 2] * 10) if gaps else 600.0   # 표본이 1개면 간격을 알 수 없어 진행 중인 장애를 최대 10분까지만 센다
             down = [v == 0 for _, v in pts]
             incidents = sum(1 for i, d in enumerate(down) if d and (i == 0 or not down[i - 1]))
             downtime = 0.0     # 전체 다운타임(진행 중인 장애 포함)

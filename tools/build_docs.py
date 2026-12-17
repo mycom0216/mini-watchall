@@ -42,4 +42,6 @@ def main() -> None:
 
 # 이 파일을 직접 실행했을 때만 main() 을 호출한다(다른 파일이 import 할 때는 실행되지 않는 파이썬 관용구).
 if __name__ == "__main__":
+    if len(sys.argv) > 1:  # 인자를 받지 않는 도구: --help 를 쳐도 문서 파일을 덮어쓰며 빌드하지 않도록 사용법만 보이고 끝낸다
+        raise SystemExit("사용법: python tools/build_docs.py  (인자 없음. docs/deliverables 의 문서를 다시 만든다)")
     main()

@@ -108,10 +108,12 @@ def collect_loop(  # 수집 주기를 도는 본체. daemon 스레드라 메인�
                 samples = samples + detector.observe(samples)  # <지표>_zscore 를 덧붙여 기존 규칙으로 평가
             storage.save_samples(samples)
             # evaluate 는 "상태가 바뀐 것"만 Event 로 돌려준다(FIRING 발생 / RESOLVED 복구).
-            # 점검 시간대에 걸린 대상은 알림 평가에서 뺀다(저장·화면은 그대로). 평가에서 빠진 대상의 연속 횟수·FIRING 상태는 그대로 유지되어,
+            # 점검 시간대에 걸린 대상은 알림 평가에서 뺀다(저장·화면은 그대로). 평가에서 빠진 대상은 연속 위반 횟수를 0 으로 되돌리고(점검 전후 위반이 이어 붙지 않게) FIRING 상태는 그대로 두어,
             # 점검 전에 이미 FIRING 이던 알림은 조용히 유지되다가 점검이 끝난 뒤 정상이면 그때 RESOLVED 가 난다.
             now = time.time()
             eval_samples = [s for s in samples if not any(w.covers(s.target, now) for w in windows)] if windows else samples
+            if windows and len(eval_samples) != len(samples):
+                engine.reset_streaks({s.target for s in samples} - {s.target for s in eval_samples})  # 점검 중에 끊긴 '연속'은 이어 붙이지 않는다
             for ev in engine.evaluate(eval_samples):
                 # evaluate 가 이미 상태를 FIRING/RESOLVED 로 바꿨으므로, 저장이 한 건 실패해도 나머지 이벤트와 웹훅은 계속 처리한다
                 # (예외가 밖으로 새면 남은 이벤트는 다음 주기에 다시 나오지 않아 영영 사라진다).
@@ -148,7 +150,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     # with 문 = 블록이 끝나면(오류가 나도) 파일을 자동으로 닫아 주는 안전한 파일 사용법.
     # encoding="utf-8": 한글이 깨지지 않도록 인코딩을 명시한다(Windows 기본값은 cp949 일 수 있다).
-    with open(args.config, encoding="utf-8") as f:
+    with open(args.config, encoding="utf-8-sig") as f:  # utf-8-sig: 메모장·PowerShell 이 붙이는 BOM 이 있어도 읽는다
         config = json.load(f)
     # 설정이 잘못되었으면 수집 스레드나 DB 를 시작하기 전에 명확한 오류로 종료한다.
     try:

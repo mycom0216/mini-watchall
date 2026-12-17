@@ -902,3 +902,42 @@ class ConfigRobustnessTest(unittest.TestCase):
                     [sys.executable, "-m", "miniwatch", "--help"]):
             r = subprocess.run(cmd, capture_output=True, cwd=root, env={**os.environ, "PYTHONIOENCODING": "cp949"})
             self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+
+    def test_점검시간대_전후_위반이_이어붙지_않고_BOM_설정도_읽는다(self):
+        """점검 시간대로 평가에서 빠진 대상은 연속 횟수가 0 으로 돌아가고, BOM 이 붙은 config.json 도 읽힌다."""
+        import json, subprocess, sys
+        eng = AlertEngine([Rule("hc", "cpu_percent", ">", 85, for_count=3)])
+        hot = [Sample("local", "cpu_percent", 90.0)]
+        self.assertEqual(eng.evaluate(hot) + eng.evaluate(hot), [])        # 2회 위반
+        eng.reset_streaks({"local"})                                          # 점검 시간대에 들어감
+        self.assertEqual(eng.evaluate(hot), [])                               # 끝난 뒤 1번 위반 -> 아직 알리면 안 됨
+        self.assertEqual(eng.evaluate(hot), [])
+        self.assertEqual(len(eng.evaluate(hot)), 1)                           # 끝난 뒤 3회 연속이 되어야 FIRING
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "bom.json")
+            with open(p, "w", encoding="utf-8-sig") as f:
+                json.dump({"interval_sec": 60, "checks": [], "rules": []}, f)
+            r = subprocess.run([sys.executable, os.path.join(root, "scripts", "precheck.py"), "--config", p, "--port", "59872"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=root,
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            self.assertNotIn("읽기 실패", r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_표본이_하나뿐이어도_진행중_장애_시간이_계산된다(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Storage(os.path.join(d, "t.db"))
+            st.save_samples([Sample("tcp:x", "up", 0.0)], ts=time.time() - 5)
+            row = st.availability(1)[0]
+            self.assertGreater(row["downtime_sec"], 0)
+            self.assertEqual(row["incidents"], 1)
+
+    def test_demo_service_도움말과_잘못된_인자(self):
+        import subprocess, sys
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        script = os.path.join(root, "scripts", "demo_service.py")
+        r = subprocess.run([sys.executable, script, "--help"], capture_output=True, cwd=root, timeout=20)
+        self.assertEqual(r.returncode, 0)
+        r = subprocess.run([sys.executable, script, "abc"], capture_output=True, cwd=root, timeout=20)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn(b"Traceback", r.stderr)

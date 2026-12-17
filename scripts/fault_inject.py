@@ -6,7 +6,7 @@
 
   python scripts/fault_inject.py cpu  [초=60]   CPU 전 코어를 100% 가까이 사용
   python scripts/fault_inject.py slow [초=60]   127.0.0.1:8080 이 응답을 1초씩 늦게 주는 서비스
-  python scripts/fault_inject.py down           아무것도 안 함(8080 닫힘) — 서비스 중단 상태 재현
+  python scripts/fault_inject.py down           아무것도 안 함(8080 닫힘) - 서비스 중단 상태 재현
 
 Ctrl+C 또는 지정한 시간이 지나면 자동 종료된다.
 (모드를 잘못 주면 맨 아래 sys.exit(__doc__) 가 이 사용법 설명 자체를 출력하고 종료한다.)

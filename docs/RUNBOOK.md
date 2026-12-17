@@ -12,7 +12,7 @@
 
 ## 시나리오 A. 서비스 중단 (service-down)
 - 재현: `python scripts/demo_service.py 8 12` (8초 정상 → 12초 중단)
-- 관찰(실제 로그):
+- 관찰(실제 로그를 줄여 옮긴 것. 실제 출력에는 시각과 [FIRING]/[RESOLVED] 표시가 있고 http·tcp 복구가 따로 한 줄씩 나옴):
   ```
   FIRING   service-down  http://127.0.0.1:8080/healthz  up=0 (== 0) 2회 연속
   FIRING   service-down  tcp:127.0.0.1:8080             up=0 (== 0) 2회 연속
